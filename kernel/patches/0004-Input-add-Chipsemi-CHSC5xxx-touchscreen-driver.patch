@@ -1,0 +1,387 @@
+From: PanelOS <panelos@localhost>
+Subject: [PATCH] Input: add Chipsemi CHSC5xxx touchscreen driver
+
+Touch controller of the Sonoff NSPanel Pro 120 (I2C 0x2e). Written from
+the register protocol of the stock vendor driver: 32-bit big-endian
+register addresses, a 28-byte report at 0x2000002c with up to five
+points. The exact part number is not known, hence the generic
+compatible.
+
+---
+diff --git a/Documentation/devicetree/bindings/input/touchscreen/chipsemi,chsc5xxx.yaml b/Documentation/devicetree/bindings/input/touchscreen/chipsemi,chsc5xxx.yaml
+new file mode 100644
+index 000000000..e73a1a810
+--- /dev/null
++++ b/Documentation/devicetree/bindings/input/touchscreen/chipsemi,chsc5xxx.yaml
+@@ -0,0 +1,61 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/input/touchscreen/chipsemi,chsc5xxx.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Chipsemi CHSC5xxx capacitive touchscreen controller
++
++maintainers:
++  - Dmitry Torokhov <dmitry.torokhov@gmail.com>
++
++allOf:
++  - $ref: touchscreen.yaml#
++
++properties:
++  compatible:
++    const: chipsemi,chsc5xxx
++
++  reg:
++    maxItems: 1
++
++  interrupts:
++    maxItems: 1
++
++  reset-gpios:
++    maxItems: 1
++
++  touchscreen-size-x: true
++  touchscreen-size-y: true
++  touchscreen-inverted-x: true
++  touchscreen-inverted-y: true
++  touchscreen-swapped-x-y: true
++
++additionalProperties: false
++
++required:
++  - compatible
++  - reg
++  - interrupts
++  - touchscreen-size-x
++  - touchscreen-size-y
++
++examples:
++  - |
++    #include <dt-bindings/gpio/gpio.h>
++    #include <dt-bindings/interrupt-controller/irq.h>
++
++    i2c {
++        #address-cells = <1>;
++        #size-cells = <0>;
++
++        touchscreen@2e {
++            compatible = "chipsemi,chsc5xxx";
++            reg = <0x2e>;
++            interrupt-parent = <&gpio0>;
++            interrupts = <13 IRQ_TYPE_LEVEL_LOW>;
++            reset-gpios = <&gpio0 12 GPIO_ACTIVE_LOW>;
++            touchscreen-size-x = <750>;
++            touchscreen-size-y = <1334>;
++        };
++    };
+diff --git a/Documentation/devicetree/bindings/vendor-prefixes.yaml b/Documentation/devicetree/bindings/vendor-prefixes.yaml
+index ba2002969..1a3ee7dcc 100644
+--- a/Documentation/devicetree/bindings/vendor-prefixes.yaml
++++ b/Documentation/devicetree/bindings/vendor-prefixes.yaml
+@@ -325,6 +325,8 @@ patternProperties:
+     description: Chipidea, Inc
+   "^chipone,.*":
+     description: ChipOne
++  "^chipsemi,.*":
++    description: Chipsemi Semiconductor Co., Ltd.
+   "^chipspark,.*":
+     description: ChipSPARK
+   "^chongzhou,.*":
+diff --git a/drivers/input/touchscreen/Kconfig b/drivers/input/touchscreen/Kconfig
+index 9b9ae8ac3..7f3710925 100644
+--- a/drivers/input/touchscreen/Kconfig
++++ b/drivers/input/touchscreen/Kconfig
+@@ -210,6 +210,18 @@ config TOUCHSCREEN_CHIPONE_ICN8505
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called chipone_icn8505.
+ 
++config TOUCHSCREEN_CHIPSEMI_CHSC5XXX
++	tristate "Chipsemi CHSC5xxx touchscreen"
++	depends on I2C
++	help
++	  Say Y here if you have a touchscreen using a Chipsemi CHSC5xxx
++	  controller, such as the Sonoff NSPanel Pro 120.
++
++	  If unsure, say N.
++
++	  To compile this driver as a module, choose M here: the
++	  module will be called chipsemi_chsc5xxx.
++
+ config TOUCHSCREEN_CY8CTMA140
+ 	tristate "cy8ctma140 touchscreen"
+ 	depends on I2C
+diff --git a/drivers/input/touchscreen/Makefile b/drivers/input/touchscreen/Makefile
+index bfd9de833..5a2e2a283 100644
+--- a/drivers/input/touchscreen/Makefile
++++ b/drivers/input/touchscreen/Makefile
+@@ -23,6 +23,7 @@ obj-$(CONFIG_TOUCHSCREEN_BU21013)	+= bu21013_ts.o
+ obj-$(CONFIG_TOUCHSCREEN_BU21029)	+= bu21029_ts.o
+ obj-$(CONFIG_TOUCHSCREEN_CHIPONE_ICN8318)	+= chipone_icn8318.o
+ obj-$(CONFIG_TOUCHSCREEN_CHIPONE_ICN8505)	+= chipone_icn8505.o
++obj-$(CONFIG_TOUCHSCREEN_CHIPSEMI_CHSC5XXX)	+= chipsemi_chsc5xxx.o
+ obj-$(CONFIG_TOUCHSCREEN_CY8CTMA140)	+= cy8ctma140.o
+ obj-$(CONFIG_TOUCHSCREEN_CY8CTMG110)	+= cy8ctmg110_ts.o
+ obj-$(CONFIG_TOUCHSCREEN_CYTTSP_CORE)	+= cyttsp_core.o
+diff --git a/drivers/input/touchscreen/chipsemi_chsc5xxx.c b/drivers/input/touchscreen/chipsemi_chsc5xxx.c
+new file mode 100644
+index 000000000..4d47d33d8
+--- /dev/null
++++ b/drivers/input/touchscreen/chipsemi_chsc5xxx.c
+@@ -0,0 +1,256 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Driver for Chipsemi CHSC5xxx capacitive touchscreen controllers
++ *
++ * The controller exposes a 32-bit address space over I2C. A read is an
++ * address write (4 bytes, big endian) followed by a read in the same
++ * transfer. Touch data is a 28-byte report at 0x2000002c:
++ *
++ *   byte 0      event type (0xfc..0xfe: gesture/status report, no points)
++ *   byte 1      bits 3..0: number of touch points that follow
++ *   byte 2..26  five touch points of 5 bytes each:
++ *                 [0] x bits 7..0
++ *                 [1] y bits 7..0
++ *                 [2] contact size
++ *                 [3] bits 3..0: x bits 11..8, bits 7..4: y bits 11..8
++ *                 [4] bits 3..0: touch id, bits 7..4: event (0x4 = lift)
++ */
++
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/input.h>
++#include <linux/input/mt.h>
++#include <linux/input/touchscreen.h>
++#include <linux/interrupt.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/pm.h>
++#include <linux/unaligned.h>
++
++#define CHSC5XXX_REG_REPORT		0x2000002c
++#define CHSC5XXX_REG_IC_INFO		0x20000080
++
++#define CHSC5XXX_MAX_TOUCHES		5
++#define CHSC5XXX_POINT_SIZE		5
++#define CHSC5XXX_REPORT_SIZE		28
++
++#define CHSC5XXX_EVENT_STATUS_FIRST	0xfc
++#define CHSC5XXX_EVENT_STATUS_LAST	0xfe
++#define CHSC5XXX_POINT_ID_MASK		0x0f
++#define CHSC5XXX_POINT_EVENT_LIFT	0x4
++
++#define CHSC5XXX_RESET_ASSERT_US	5000
++#define CHSC5XXX_BOOT_MS		100
++
++struct chsc5xxx {
++	struct i2c_client *client;
++	struct input_dev *input;
++	struct gpio_desc *reset_gpio;
++	struct touchscreen_properties prop;
++};
++
++static int chsc5xxx_read(struct chsc5xxx *ts, u32 reg, void *buf, u16 len)
++{
++	struct i2c_client *client = ts->client;
++	u8 addr[4];
++	struct i2c_msg msgs[] = {
++		{
++			.addr = client->addr,
++			.len = sizeof(addr),
++			.buf = addr,
++		},
++		{
++			.addr = client->addr,
++			.flags = I2C_M_RD,
++			.len = len,
++			.buf = buf,
++		},
++	};
++	int ret;
++
++	put_unaligned_be32(reg, addr);
++
++	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
++	if (ret != ARRAY_SIZE(msgs))
++		return ret < 0 ? ret : -EIO;
++
++	return 0;
++}
++
++static void chsc5xxx_reset(struct chsc5xxx *ts)
++{
++	if (!ts->reset_gpio)
++		return;
++
++	gpiod_set_value_cansleep(ts->reset_gpio, 1);
++	usleep_range(CHSC5XXX_RESET_ASSERT_US, CHSC5XXX_RESET_ASSERT_US + 1000);
++	gpiod_set_value_cansleep(ts->reset_gpio, 0);
++	msleep(CHSC5XXX_BOOT_MS);
++}
++
++static irqreturn_t chsc5xxx_irq_handler(int irq, void *dev_id)
++{
++	struct chsc5xxx *ts = dev_id;
++	struct input_dev *input = ts->input;
++	u8 buf[CHSC5XXX_REPORT_SIZE];
++	unsigned int i, count;
++	int error;
++
++	error = chsc5xxx_read(ts, CHSC5XXX_REG_REPORT, buf, sizeof(buf));
++	if (error) {
++		dev_err_ratelimited(&ts->client->dev,
++				    "failed to read report: %d\n", error);
++		return IRQ_HANDLED;
++	}
++
++	if (buf[0] >= CHSC5XXX_EVENT_STATUS_FIRST &&
++	    buf[0] <= CHSC5XXX_EVENT_STATUS_LAST)
++		return IRQ_HANDLED;
++
++	count = min_t(unsigned int, buf[1] & 0x0f, CHSC5XXX_MAX_TOUCHES);
++
++	for (i = 0; i < count; i++) {
++		const u8 *p = &buf[2 + i * CHSC5XXX_POINT_SIZE];
++		unsigned int id = p[4] & CHSC5XXX_POINT_ID_MASK;
++		bool down = (p[4] >> 4) != CHSC5XXX_POINT_EVENT_LIFT;
++		unsigned int x, y;
++
++		if (id >= CHSC5XXX_MAX_TOUCHES)
++			continue;
++
++		input_mt_slot(input, id);
++		input_mt_report_slot_state(input, MT_TOOL_FINGER, down);
++		if (!down)
++			continue;
++
++		x = p[0] | (p[3] & 0x0f) << 8;
++		y = p[1] | (p[3] & 0xf0) << 4;
++		touchscreen_report_pos(input, &ts->prop, x, y, true);
++		input_report_abs(input, ABS_MT_TOUCH_MAJOR, p[2]);
++	}
++
++	/* Slots not reported in this frame are released (INPUT_MT_DROP_UNUSED). */
++	input_mt_sync_frame(input);
++	input_sync(input);
++
++	return IRQ_HANDLED;
++}
++
++static int chsc5xxx_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct chsc5xxx *ts;
++	struct input_dev *input;
++	u8 info[4];
++	int error;
++
++	if (!client->irq)
++		return dev_err_probe(dev, -EINVAL, "no interrupt\n");
++
++	ts = devm_kzalloc(dev, sizeof(*ts), GFP_KERNEL);
++	if (!ts)
++		return -ENOMEM;
++
++	ts->client = client;
++	i2c_set_clientdata(client, ts);
++
++	ts->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(ts->reset_gpio))
++		return dev_err_probe(dev, PTR_ERR(ts->reset_gpio),
++				     "failed to get reset GPIO\n");
++
++	chsc5xxx_reset(ts);
++
++	error = chsc5xxx_read(ts, CHSC5XXX_REG_IC_INFO, info, sizeof(info));
++	if (error)
++		return dev_err_probe(dev, error, "no response from controller\n");
++
++	dev_dbg(dev, "info: %*ph\n", (int)sizeof(info), info);
++
++	input = devm_input_allocate_device(dev);
++	if (!input)
++		return -ENOMEM;
++
++	ts->input = input;
++	input->name = "Chipsemi CHSC5xxx touchscreen";
++	input->id.bustype = BUS_I2C;
++
++	input_set_capability(input, EV_ABS, ABS_MT_POSITION_X);
++	input_set_capability(input, EV_ABS, ABS_MT_POSITION_Y);
++	input_set_abs_params(input, ABS_MT_TOUCH_MAJOR, 0, 255, 0, 0);
++
++	touchscreen_parse_properties(input, true, &ts->prop);
++	if (!input_abs_get_max(input, ABS_MT_POSITION_X) ||
++	    !input_abs_get_max(input, ABS_MT_POSITION_Y))
++		return dev_err_probe(dev, -EINVAL,
++				     "touchscreen-size-x/y missing\n");
++
++	error = input_mt_init_slots(input, CHSC5XXX_MAX_TOUCHES,
++				    INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
++	if (error)
++		return error;
++
++	error = devm_request_threaded_irq(dev, client->irq, NULL,
++					  chsc5xxx_irq_handler, IRQF_ONESHOT,
++					  client->name, ts);
++	if (error)
++		return dev_err_probe(dev, error, "failed to request IRQ\n");
++
++	error = input_register_device(input);
++	if (error)
++		return dev_err_probe(dev, error,
++				     "failed to register input device\n");
++
++	return 0;
++}
++
++static int chsc5xxx_suspend(struct device *dev)
++{
++	struct chsc5xxx *ts = dev_get_drvdata(dev);
++
++	disable_irq(ts->client->irq);
++	if (ts->reset_gpio)
++		gpiod_set_value_cansleep(ts->reset_gpio, 1);
++
++	return 0;
++}
++
++static int chsc5xxx_resume(struct device *dev)
++{
++	struct chsc5xxx *ts = dev_get_drvdata(dev);
++
++	chsc5xxx_reset(ts);
++	enable_irq(ts->client->irq);
++
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(chsc5xxx_pm_ops,
++				chsc5xxx_suspend, chsc5xxx_resume);
++
++static const struct of_device_id chsc5xxx_of_match[] = {
++	{ .compatible = "chipsemi,chsc5xxx" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, chsc5xxx_of_match);
++
++static const struct i2c_device_id chsc5xxx_id[] = {
++	{ "chsc5xxx" },
++	{ }
++};
++MODULE_DEVICE_TABLE(i2c, chsc5xxx_id);
++
++static struct i2c_driver chsc5xxx_driver = {
++	.driver = {
++		.name = "chipsemi-chsc5xxx",
++		.of_match_table = chsc5xxx_of_match,
++		.pm = pm_sleep_ptr(&chsc5xxx_pm_ops),
++	},
++	.probe = chsc5xxx_probe,
++	.id_table = chsc5xxx_id,
++};
++module_i2c_driver(chsc5xxx_driver);
++
++MODULE_DESCRIPTION("Chipsemi CHSC5xxx touchscreen driver");
++MODULE_LICENSE("GPL");

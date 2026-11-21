@@ -1,0 +1,191 @@
+From: PanelOS <panelos@localhost>
+Subject: [PATCH] iio: light: stk3310: add STK3A5X variant
+
+Light and proximity sensor of the Sonoff NSPanel Pro 120 (I2C 0x46). The
+STK3A5X uses the STK3310 data and control registers; its vendor driver
+also does a software reset (0x80) and writes registers above 0x80 at
+start-up. Add a "sensortek,stk3a5x" variant with the vendor product IDs,
+a larger register map and the vendor start-up values.
+
+---
+diff --git a/Documentation/devicetree/bindings/iio/light/stk33xx.yaml b/Documentation/devicetree/bindings/iio/light/stk33xx.yaml
+index e4341fdce..675e43a94 100644
+--- a/Documentation/devicetree/bindings/iio/light/stk33xx.yaml
++++ b/Documentation/devicetree/bindings/iio/light/stk33xx.yaml
+@@ -23,6 +23,7 @@ properties:
+           - sensortek,stk3310
+           - sensortek,stk3311
+           - sensortek,stk3335
++          - sensortek,stk3a5x
+       - items:
+           - enum:
+               - sensortek,stk3013
+diff --git a/drivers/iio/light/stk3310.c b/drivers/iio/light/stk3310.c
+index 7c8a1d2b2..8f11f58f9 100644
+--- a/drivers/iio/light/stk3310.c
++++ b/drivers/iio/light/stk3310.c
+@@ -9,6 +9,7 @@
+ 
+ #include <linux/array_size.h>
+ #include <linux/bits.h>
++#include <linux/delay.h>
+ #include <linux/dev_printk.h>
+ #include <linux/err.h>
+ #include <linux/i2c.h>
+@@ -43,6 +44,11 @@
+ #define STK3310_REG_ID				0x3E
+ #define STK3310_MAX_REG				0x80
+ 
++#define STK3A5X_REG_LEDCTRL			0x03
++#define STK3A5X_REG_WAIT			0x05
++#define STK3A5X_REG_SW_RESET			0x80
++#define STK3A5X_MAX_REG				0xFF
++
+ #define STK3310_STATE_EN_PS			BIT(0)
+ #define STK3310_STATE_EN_ALS			BIT(1)
+ #define STK3310_STATE_STANDBY			0x00
+@@ -126,6 +132,7 @@ static const int stk3310_it_table[][2] = {
+ 
+ struct stk3310_data {
+ 	struct i2c_client *client;
++	const struct stk3310_chip_info *chip;
+ 	struct mutex lock;
+ 	u64 timestamp;
+ 	struct regmap *regmap;
+@@ -223,8 +230,63 @@ static const struct attribute_group stk3310_attribute_group = {
+ 	.attrs = stk3310_attributes
+ };
+ 
+-static int stk3310_check_chip_id(const u8 chip_id)
++/*
++ * Chip variants that need more than the STK3310 defaults. The STK3A5X has the
++ * STK3310 data and control registers, plus registers above 0x80 that its
++ * vendor driver programs at start-up.
++ */
++struct stk3310_chip_info {
++	unsigned int max_register;
++	bool sw_reset;
++	const u8 *ids;
++	unsigned int num_ids;
++	const struct reg_sequence *init_seq;
++	unsigned int init_seq_len;
++};
++
++static const u8 stk3a5x_chip_ids[] = { 0x10, 0x20, 0x30, 0x50, 0x60 };
++
++/*
++ * Values written by the vendor driver of the Sonoff NSPanel Pro 120. The
++ * registers from 0x4E up are not publicly documented; the values are kept
++ * as found.
++ */
++static const struct reg_sequence stk3a5x_init_seq[] = {
++	{ STK3310_REG_PSCTRL,	0x33 },
++	{ STK3310_REG_ALSCTRL,	0x12 },
++	{ STK3A5X_REG_LEDCTRL,	0xA0 },
++	{ STK3A5X_REG_WAIT,	0x20 },
++	{ 0x4E, 0x20 },
++	{ 0x4F, 0x3F },
++	{ 0xA0, 0x10 },
++	{ 0xAA, 0x64 },
++	{ 0xA1, 0x7F },
++	{ 0xDB, 0x01 },
++	{ 0xFA, 0x01 },
++	{ 0xF6, 0x82 },
++};
++
++static const struct stk3310_chip_info stk3a5x_chip_info = {
++	.max_register = STK3A5X_MAX_REG,
++	.sw_reset = true,
++	.ids = stk3a5x_chip_ids,
++	.num_ids = ARRAY_SIZE(stk3a5x_chip_ids),
++	.init_seq = stk3a5x_init_seq,
++	.init_seq_len = ARRAY_SIZE(stk3a5x_init_seq),
++};
++
++static int stk3310_check_chip_id(const struct stk3310_chip_info *chip,
++				 const u8 chip_id)
+ {
++	if (chip) {
++		for (int i = 0; i < chip->num_ids; i++) {
++			if (chip_id == chip->ids[i])
++				return 0;
++		}
++
++		return -ENODEV;
++	}
++
+ 	for (int i = 0; i < ARRAY_SIZE(stk3310_chip_ids); i++) {
+ 		if (chip_id == stk3310_chip_ids[i])
+ 			return 0;
+@@ -515,14 +577,30 @@ static int stk3310_init(struct iio_dev *indio_dev)
+ 	struct stk3310_data *data = iio_priv(indio_dev);
+ 	struct i2c_client *client = data->client;
+ 
++	if (data->chip && data->chip->sw_reset) {
++		ret = regmap_write(data->regmap, STK3A5X_REG_SW_RESET, 0);
++		if (ret < 0)
++			return ret;
++		usleep_range(13000, 15000);
++	}
++
+ 	ret = regmap_read(data->regmap, STK3310_REG_ID, &chipid);
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	ret = stk3310_check_chip_id(chipid);
++	ret = stk3310_check_chip_id(data->chip, chipid);
+ 	if (ret < 0)
+ 		dev_info(&client->dev, "new unknown chip id: 0x%x\n", chipid);
+ 
++	if (data->chip && data->chip->init_seq_len) {
++		ret = regmap_multi_reg_write(data->regmap, data->chip->init_seq,
++					     data->chip->init_seq_len);
++		if (ret < 0) {
++			dev_err(&client->dev, "failed to configure sensor\n");
++			return ret;
++		}
++	}
++
+ 	state = STK3310_STATE_EN_ALS | STK3310_STATE_EN_PS;
+ 	ret = stk3310_set_state(data, state);
+ 	if (ret < 0) {
+@@ -568,11 +646,14 @@ static const struct regmap_config stk3310_regmap_config = {
+ 
+ static int stk3310_regmap_init(struct stk3310_data *data)
+ {
++	struct regmap_config config = stk3310_regmap_config;
+ 	struct regmap *regmap;
+ 	struct i2c_client *client;
+ 
+ 	client = data->client;
+-	regmap = devm_regmap_init_i2c(client, &stk3310_regmap_config);
++	if (data->chip)
++		config.max_register = data->chip->max_register;
++	regmap = devm_regmap_init_i2c(client, &config);
+ 	if (IS_ERR(regmap)) {
+ 		dev_err(&client->dev, "regmap initialization failed.\n");
+ 		return PTR_ERR(regmap);
+@@ -645,6 +726,7 @@ static int stk3310_probe(struct i2c_client *client)
+ 
+ 	data = iio_priv(indio_dev);
+ 	data->client = client;
++	data->chip = i2c_get_match_data(client);
+ 	i2c_set_clientdata(client, indio_dev);
+ 
+ 	device_property_read_u32(&client->dev, "proximity-near-level",
+@@ -770,6 +852,7 @@ static const struct i2c_device_id stk3310_i2c_id[] = {
+ 	{ .name = "STK3310" },
+ 	{ .name = "STK3311" },
+ 	{ .name = "STK3335" },
++	{ .name = "stk3a5x", .driver_data = (kernel_ulong_t)&stk3a5x_chip_info },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(i2c, stk3310_i2c_id);
+@@ -788,6 +871,7 @@ static const struct of_device_id stk3310_of_match[] = {
+ 	{ .compatible = "sensortek,stk3310", },
+ 	{ .compatible = "sensortek,stk3311", },
+ 	{ .compatible = "sensortek,stk3335", },
++	{ .compatible = "sensortek,stk3a5x", .data = &stk3a5x_chip_info },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, stk3310_of_match);
