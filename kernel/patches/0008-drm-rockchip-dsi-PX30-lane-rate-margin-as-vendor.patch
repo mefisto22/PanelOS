@@ -1,0 +1,52 @@
+--- a/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c
++++ b/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c
+@@ -268,6 +268,12 @@
+ 	/* fixed D-PHY timing; NULL: the RK3288/RK3399 hstt table */
+ 	const struct dw_mipi_dsi_dphy_timing *dphy_timing;
+ 
++	/*
++	 * lane rate over the RGB bandwidth, in permille; 0: 1250 (1 / 0.8).
++	 * Only used with an external PHY.
++	 */
++	unsigned int lane_margin_permille;
++
+ 	unsigned int flags;
+ 	unsigned int max_data_lanes;
+ };
+@@ -588,6 +594,9 @@
+ 	if (mpclk) {
+ 		/* take 1 / 0.8, since mbps must big than bandwidth of RGB */
+ 		tmp = mpclk * (bpp / lanes) * 10 / 8;
++		if (dsi->phy && dsi->cdata->lane_margin_permille)
++			tmp = mpclk * (bpp / lanes) *
++			      dsi->cdata->lane_margin_permille / 1000;
+ 		if (tmp < max_mbps)
+ 			target_mbps = tmp;
+ 		else
+@@ -597,8 +606,11 @@
+ 
+ 	/* for external phy only a the mipi_dphy_config is necessary */
+ 	if (dsi->phy) {
+-		phy_mipi_dphy_get_default_config(mode->clock * 1000 * 10 / 8,
+-						 bpp, lanes,
++		unsigned long pclk_hz = mode->clock * 1000 * 10 / 8;
++
++		if (dsi->cdata->lane_margin_permille)
++			pclk_hz = mode->clock * dsi->cdata->lane_margin_permille;
++		phy_mipi_dphy_get_default_config(pclk_hz, bpp, lanes,
+ 						 &dsi->phy_opts.mipi_dphy);
+ 		dsi->lane_mbps = target_mbps;
+ 		*lane_mbps = dsi->lane_mbps;
+@@ -1532,6 +1544,12 @@
+ 						PX30_DSI_FORCETXSTOPMODE), 0),
+ 
+ 		.dphy_timing = &dphy_timing_px30,
++		/*
++		 * 1.1 x the RGB bandwidth, close to the lane rate the vendor
++		 * kernel uses (NSPanel Pro 120 stock: byte clock 55.5 MHz =
++		 * 444 Mbps for 67 MHz x 24 / 4 = 402 Mbps); 1 / 0.8 gives 502.
++		 */
++		.lane_margin_permille = 1100,
+ 		.max_data_lanes = 4,
+ 	},
+ 	{ /* sentinel */ }

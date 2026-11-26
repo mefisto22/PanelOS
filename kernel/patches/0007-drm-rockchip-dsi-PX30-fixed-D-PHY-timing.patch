@@ -1,0 +1,59 @@
+diff --git a/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c b/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c
+index 268d4993a..38b71258f 100644
+--- a/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c
++++ b/drivers/gpu/drm/rockchip/dw-mipi-dsi-rockchip.c
+@@ -265,6 +265,9 @@ struct rockchip_dw_dsi_chip_data {
+ 	int (*dphy_rx_power_on)(struct phy *phy);
+ 	int (*dphy_rx_power_off)(struct phy *phy);
+ 
++	/* fixed D-PHY timing; NULL: the RK3288/RK3399 hstt table */
++	const struct dw_mipi_dsi_dphy_timing *dphy_timing;
++
+ 	unsigned int flags;
+ 	unsigned int max_data_lanes;
+ };
+@@ -721,8 +724,14 @@ static int
+ dw_mipi_dsi_phy_get_timing(void *priv_data, unsigned int lane_mbps,
+ 			   struct dw_mipi_dsi_dphy_timing *timing)
+ {
++	struct dw_mipi_dsi_rockchip *dsi = priv_data;
+ 	int i;
+ 
++	if (dsi->cdata->dphy_timing) {
++		*timing = *dsi->cdata->dphy_timing;
++		return 0;
++	}
++
+ 	for (i = 0; i < ARRAY_SIZE(hstt_table); i++)
+ 		if (lane_mbps < hstt_table[i].maxfreq)
+ 			break;
+@@ -1495,6 +1504,21 @@ static void dw_mipi_dsi_rockchip_remove(struct platform_device *pdev)
+ 	dw_mipi_dsi_remove(dsi->dmd);
+ }
+ 
++/*
++ * The hstt table above is for the D-PHY of the RK3288/RK3399. The PX30 has
++ * the Innosilicon video PHY, for which the Rockchip vendor kernel and the
++ * series "DSI Controller improvements for Rockchip platforms" (Chaoyi Chen,
++ * v5 2026-09) use fixed values. They equal the registers of the stock
++ * firmware of the Sonoff NSPanel Pro 120 (PHY_TMR_LPCLK_CFG 0x00400040,
++ * PHY_TMR_CFG 0x1410....).
++ */
++static const struct dw_mipi_dsi_dphy_timing dphy_timing_px30 = {
++	.clk_lp2hs = 0x40,
++	.clk_hs2lp = 0x40,
++	.data_lp2hs = 0x10,
++	.data_hs2lp = 0x14,
++};
++
+ static const struct rockchip_dw_dsi_chip_data px30_chip_data[] = {
+ 	{
+ 		.reg = 0xff450000,
+@@ -1507,6 +1531,7 @@ static const struct rockchip_dw_dsi_chip_data px30_chip_data[] = {
+ 						PX30_DSI_FORCERXMODE |
+ 						PX30_DSI_FORCETXSTOPMODE), 0),
+ 
++		.dphy_timing = &dphy_timing_px30,
+ 		.max_data_lanes = 4,
+ 	},
+ 	{ /* sentinel */ }

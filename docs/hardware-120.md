@@ -339,7 +339,9 @@ Running stock system (measured): `ralaysave=0,0,0,0,2` on the command line
 `relay1..4 pin` as outputs, low. The sysfs attributes are mode 0666, so any
 stock app can switch the outputs.
 
-Whether relays are fitted and what they switch is not known. Mainline:
+The display board's header to the wall part carries `RL1`..`RL4` (G3
+photos), so the relays are in the wall part; what they switch is not known.
+Mainline:
 the DTS only names the lines (`gpio-line-names` on `&gpio3`, also the key
 inputs, the panel reset and ID and the Wi-Fi enable). Nothing requests or
 drives them, so they keep the level U-Boot leaves [assumption: the
@@ -349,13 +351,42 @@ GPIO3_C2..C5: as a GPIO, as a `gpio-hog`, or in the pinctrl of an enabled
 node (each case tested with a wrong DTB). Nothing in the 120 port writes vendor
 storage, so the relay state saved by the stock firmware stays as it is.
 
+## Board, connectors and test pads [photos, G3]
+
+From the user's photos of the opened display unit (2026-11-21). Positions
+and labels are read from the silkscreen; no continuity was measured.
+
+- Board marking `NSPANEL PRO 120-V1.2`, date 2024-09-27. RK809-5A PMIC.
+- Micro-USB connector labelled `USB`.
+- Pad group `GND` / `RST` / `UBOOT` and pad group `VCC` / `DM` / `DP`.
+  `DM`/`DP` are the USB data lines, `VCC` the USB supply [assumption, from
+  the names]. `UBOOT` is the download key, the line that the stock DT reads
+  as "volume up" on SARADC channel 2 (measured in G3b, below). `RST` is a reset input
+  [assumption].
+- UART pads `GND` / `RX2` / `TX2`: UART2, the stock console (1 500 000
+  baud, 3.3 V levels) [assumption for the level].
+- Header to the wall part labelled `RL4` `5V` / `RL1` `5V` / `RL2` `GND` /
+  `RL3` `GND`: the four relay lines leave the display board, and the board
+  is supplied with 5 V through the same header [assumption from the
+  labels]. The relays therefore sit in the wall part, not on this board.
+- `SPK` connector with the speaker wired to it.
+- Zigbee module `SM-044 V1.1`, ambient-light window, TP/LCD connector,
+  pads `D0` / `GND`.
+
+Measured in G3b (docs/restore-120.md): the board starts the stock Android
+from the micro-USB supply alone, and shorting `UBOOT` to `GND` pulls SARADC
+channel 2 from about 1018 to 8 (14 mV): `UBOOT` is the "volume up" /
+download key. Not measured: the voltage on the header's `5V` pins in
+operation.
+
 ## Open
 
 - Physical recovery path (MaskROM / loader mode) on the 120: plan and
   gates in docs/restore-120.md.
 - Touch driver on hardware (orientation, ID range, whether the 5 ms reset
   and 100 ms boot wait are enough), panel size.
-- Relays: fitted or not, what they switch, whether the outputs keep the
+- Relays (in the wall part, lines `RL1`..`RL4` on the header): what they
+  switch, whether the outputs keep the
   U-Boot level through the mainline boot; a user-space control (and
   whether to keep the stock vendor-storage save) is a later decision.
 - Keys on hardware: which buttons exist and pull SARADC channel 2 down,
