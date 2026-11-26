@@ -645,6 +645,14 @@
 };
 
 &tsadc {
+	/*
+	 * The SoC is a PX30S: linear sensor, GRF trim, no Q_SEL and a
+	 * 4 MHz tsadc clock, as the vendor kernel (kernel patch 0009).
+	 * With the px30 settings it reads >= 115 degC and the TSHUT resets
+	 * the board.
+	 */
+	compatible = "rockchip,px30s-tsadc";
+	assigned-clock-rates = <4000000>;
 	rockchip,hw-tshut-mode = <0>;
 	rockchip,hw-tshut-temp = <120000>;
 	status = "okay";

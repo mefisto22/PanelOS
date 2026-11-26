@@ -91,6 +91,11 @@
 #           stock firmware. Test 18, recovery-diag15-120.img. The earlier
 #           DIAG values still pass the removed parameters; the kernel
 #           ignores them.
+#   DIAG=16 as DIAG=15, but the tsadc stays enabled (PX30S TSADC, kernel
+#           patch 0009, compatible rockchip,px30s-tsadc at 4 MHz). The
+#           critical trips stay "hot", so a wrong reading cannot power
+#           the panel off; the hardware TSHUT (120 degC, CRU reset) stays
+#           armed. The test init logs every thermal zone. Test 20.
 # All test images log with printk.devkmsg=on, so no line of the test init
 # is rate-limited away (test 4 result).
 # Output: $OUT/recovery-test-120.img (DIAG=1: recovery-diag-120.img) and
@@ -120,13 +125,13 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 NAME=test
 
-case "${DIAG:-0}" in 0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15) ;; *) echo "ERROR: DIAG must be 0 to 15" >&2; exit 1 ;; esac
+case "${DIAG:-0}" in 0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16) ;; *) echo "ERROR: DIAG must be 0 to 16" >&2; exit 1 ;; esac
 EXTRA_CMDLINE=""
 if [ "${DIAG:-0}" != 0 ]; then
   echo "==== diagnostic DTB (DIAG=$DIAG)"
   NAME=diag; [ "$DIAG" != 1 ] && NAME=diag$DIAG
   case "$DIAG" in
-    3|4|15) EXTRA_CMDLINE=" drm.debug=0x02" ;;
+    3|4|15|16) EXTRA_CMDLINE=" drm.debug=0x02" ;;
     5|6|7|8|9|10|11|13) EXTRA_CMDLINE=" drm.debug=0x02 panel_jadard_jd9365da_h3.nspanel_skip_id_read=1" ;;
     12) EXTRA_CMDLINE=" drm.debug=0x02 panel_jadard_jd9365da_h3.nspanel_force_other=1" ;;
     14) EXTRA_CMDLINE=" drm.debug=0x02 panel_jadard_jd9365da_h3.nspanel_skip_id_read=1 panel_jadard_jd9365da_h3.nspanel_read_back=1" ;;
@@ -146,7 +151,7 @@ for l in lines:
     if "thermal-zones" in path and l.strip() == 'type = "critical";':
         l = l.replace('"critical"', '"hot"')
         n_trip += 1
-    off = ("vop@ff470000", "iommu@ff470f00") + (("tsadc@ff280000",) if sys.argv[3] in ("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15") else ()) + (("iommu@ff460f00",) if sys.argv[3] in ("10", "11", "12", "13", "14", "15") else ())
+    off = ("vop@ff470000", "iommu@ff470f00") + (("tsadc@ff280000",) if sys.argv[3] in ("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15") else ()) + (("iommu@ff460f00",) if sys.argv[3] in ("10", "11", "12", "13", "14", "15", "16") else ())
     if path and path[-1] in off and l.strip() == 'status = "okay";':
         l = l.replace('"okay"', '"disabled"')
         n_off += 1
