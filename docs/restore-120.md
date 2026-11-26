@@ -1578,3 +1578,33 @@ Not written to the panel yet.
 - Log as in test 16: "read back: power mode 0x18", "ID1 0x93"; LPCLK_CTRL 0x3; INT_ST1 0x880 at t = 3 s, 0x800 after the colour bars.
 - After the test: stock Android running, misc md5 `b5cfa9d6…` unchanged, recovery restored to the stock one by the stock Android (first MiB = backup `recovery.img`).
 - **The display bring-up of the 120 is done with patches 0001–0011.** Open: whether 0011 (PLL round-up) is needed; cleaning up the bring-up switches 0009/0010 before the full image.
+
+**Bring-up clean-up, 2026-11-26 [code]**
+
+- Patch 0003 (sha256 `32745031…`): the `nspanel_skip_id_read` switch is removed. The driver now always reads DCS 0xDA (ID1) after the reset, as the stock firmware: 0x93 → first stock sequence, another answer → second sequence, failed read → first sequence with a warning. With the non-continuous clock the read works (tests 16–17 read back ID1 0x93 after the init) [measured]. Whether it also works *before* the init, right after the reset, is still untested [open].
+- Patches 0009 (read back) and 0010 (force second sequence) removed from `kernel/patches`. The series is now 0001–0008 and 0011; the numbers are kept so the test notes above stay valid.
+- `tools/build_test_image_120.sh` DIAG=15 (sha256 `0d414712…`): DTB and test init as DIAG=14, command line `drm.debug=0x02` only. Test 18, `recovery-diag15-120.img`.
+- [measured] All 9 patches apply with `git apply` on the kernel tree, and no bring-up parameter is left in the jadard driver. Not built yet.
+- Open after that: whether 0011 (PLL round-up) is needed; one more test without it would tell.
+
+**Test 18 image (series without bring-up switches, built 2026-11-26, not written to any panel)**
+
+- `~/PanelOS120-work/build/k120diag15/recovery-diag15-120.img`: sha256 `1b117f590f6900a2787e1d0e6c32cdd1a969216ed8d04a35785723ca4ed78ef1`, md5 `080e854a0f9b5d87c78a42845dbe4547`.
+  - Image `cd512761…` (patches 0001–0008, 0011; no bring-up parameter in the kernel); DTB `ed8951fc…`, as tests 12–17.
+  - Command line: `drm.debug=0x02` only.
+- What to watch: picture as in tests 16–17; in the log no "panel ID1 read failed" warning (the ID1 read right after the reset works) and no "second init sequence" line.
+
+**Test 18 run, 2026-11-26 (first boot; picture not watched) [measured / inference]**
+
+- The flash script stopped silently after `cat … > recovery` (ADB drop-out). Read-only check: the recovery head hashed to the image md5 (`080e854a…`), misc unchanged, no reboot. The remaining steps (`sync`, removing `/data/local/tmp/recovery-new.img`, `adb reboot recovery`) were run by hand. UART capture in the private `uart-test18.bin`.
+- [measured] Log: no jadard line at all, so neither "panel ID1 read failed" nor "second init sequence". [inference] The ID1 read right after the reset answered 0x93 (that branch only logs at debug level) and the first stock sequence was sent, as in the stock firmware.
+- [measured] DSI registers as in tests 16–17 (LPCLK_CTRL 0x3, INT_ST1 0x880 / 0x800); the pattern generator ran from 26 s to 56 s.
+- [open] The picture was not watched by the user. After the boot the stock Android restored the stock recovery again (full md5 `ab68a37a…`), misc unchanged (one read during an ADB drop-out gave a wrong hash; two re-reads of the full 4 MiB gave `b5cfa9d6…`).
+
+### Test 18 – second boot (2026-11-26, display watched)
+
+- [MÉRT] User report: "működik minden" – VOP colour bars, DSI pattern generator vertical and horizontal bars all visible on the panel with the cleaned series (0001–0008 + 0011, NON_CONTINUOUS clock, no bring-up switches).
+- [MÉRT] UART: same DSI register values as tests 16–17 (ff450094 = 0x3 LPCLK_CTRL auto clock lane, INT_ST1 0x880 → 0x800), pattern generator ON at ~26 s / ~41 s, OFF at ~56 s; no jadard warning (ID1 read succeeded, 0x93 sequence used) [KÖVETKEZTETÉS].
+- [MÉRT] "failed to wait phy lock state" appears once per boot in tests 16, 17 and 18 as well; the display works regardless [NYITOTT: cosmetic, timing of the PLL lock poll].
+- Note: an earlier capture process was still running, so the second-boot bytes are interleaved between `tests/uart-test18.bin` (which also holds the complete first boot) and `tests/uart-test18b.bin`. Both are private.
+- Result: the cleaned series is confirmed working. Stock Android restores the stock recovery on the next normal boot.
