@@ -14,6 +14,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -23,6 +24,18 @@
 #include <unistd.h>
 
 #define HOLD_SECONDS 40
+
+/*
+ * Test 13: the video pattern generator of the DSI host (dw-mipi-dsi v1.30,
+ * VID_MODE_CFG bit 16 vpg_en, bit 24 vpg_orientation). Mainline writes the
+ * debugfs value straight into the register. The pattern replaces the pixel
+ * data from the VOP; the sync timing still comes from the DPI interface.
+ * Seconds the VOP colour bars stay, then each pattern stays; the total is the
+ * same 40 s hold as before.
+ */
+#define VPG_DIR "/sys/kernel/debug/ff450000.dsi"
+#define VOP_BARS_SECONDS 10
+#define VPG_SECONDS 15
 
 static int kmsg = -1;
 
@@ -165,6 +178,171 @@ static void color_bars(void)
 	say("fb0: colour bars drawn\n");
 }
 
+/* Temperature of every thermal zone, to see what the thermal driver reads. */
+static void thermal(void)
+{
+	char path[300], type[64], temp[32];
+	int i, fd;
+	ssize_t n;
+
+	for (i = 0; i < 8; i++) {
+		snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%d/type", i);
+		fd = open(path, O_RDONLY);
+		if (fd < 0)
+			break;
+		n = read(fd, type, sizeof(type) - 1);
+		close(fd);
+		type[n > 0 ? n - 1 : 0] = 0;
+		snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%d/temp", i);
+		fd = open(path, O_RDONLY);
+		n = fd < 0 ? -1 : read(fd, temp, sizeof(temp) - 1);
+		if (fd >= 0)
+			close(fd);
+		if (n > 0)
+			temp[n - 1] = 0;
+		else
+			strcpy(temp, "(read failed)");
+		say("thermal_zone%d %s: %s\n", i, type, temp);
+	}
+}
+
+/* Sleep in 5 s steps and log the temperatures after each step. */
+static void wait_logging(int seconds)
+{
+	while (seconds > 0) {
+		int s = seconds < 5 ? seconds : 5;
+
+		sleep(s);
+		seconds -= s;
+		thermal();
+	}
+}
+
+/* Enable count of a clock from debugfs, -1 if unknown. */
+static int clk_enabled(const char *name)
+{
+	char path[200], buf[32];
+	int fd, n;
+
+	snprintf(path, sizeof(path), "/sys/kernel/debug/clk/%s/clk_enable_count", name);
+	fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return -1;
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return -1;
+	buf[n] = 0;
+	return atoi(buf);
+}
+
+/*
+ * Read-only register dump through /dev/mem, only when the clock of the block
+ * is enabled (reading a block with a gated clock can hang the bus).
+ */
+static void regdump(const char *what, unsigned long base, unsigned int len,
+		    const char *clk)
+{
+	int en = clk ? clk_enabled(clk) : 1;
+	int fd;
+	unsigned long off = base & 0xfff;
+	volatile uint32_t *p;
+	void *map;
+	unsigned int i;
+
+	if (en <= 0) {
+		say("regs %s: skipped, %s enable count %d\n", what, clk, en);
+		return;
+	}
+	fd = open("/dev/mem", O_RDONLY | O_SYNC);
+	if (fd < 0) {
+		say("regs %s: /dev/mem open failed\n", what);
+		return;
+	}
+	map = mmap(NULL, len + off, PROT_READ, MAP_SHARED, fd, base - off);
+	close(fd);
+	if (map == MAP_FAILED) {
+		say("regs %s: mmap failed\n", what);
+		return;
+	}
+	p = (volatile uint32_t *)((char *)map + off);
+	for (i = 0; i < len / 4; i += 4)
+		say("regs %s %08lx: %08x %08x %08x %08x\n", what, base + i * 4,
+		    p[i], p[i + 1], p[i + 2], p[i + 3]);
+	munmap(map, len + off);
+}
+
+/*
+ * DSI host, GRF VO words, the inno DSI PHY and VOPB (PX30/PX30S addresses).
+ * VOPB: the first 0x300 bytes, the part the stock dump has non-zero values in
+ * (docs/restore-120.md, "Stock VOPB registers").
+ */
+static void dsi_regs(const char *stage)
+{
+	say("---- DSI registers (%s) ----\n", stage);
+	regdump("dsi", 0xff450000, 0x100, "pclk_mipi_dsi");
+	regdump("grf", 0xff140430, 0x10, NULL);
+	regdump("dphy", 0xff2e0000, 0x400, "pclk_mipidsiphy");
+	regdump("vopb", 0xff460000, 0x300, "hclk_vopb");
+}
+
+/* Log the lines of a (debugfs) file that contain one of the needles. */
+static void grep_file(const char *path, const char *const *needles)
+{
+	static char buf[65536];
+	int fd = open(path, O_RDONLY);
+	ssize_t n, got = 0;
+	char *line, *save = NULL;
+	const char *const *nd;
+
+	if (fd < 0) {
+		say("%s: (missing)\n", path);
+		return;
+	}
+	while (got < (ssize_t)sizeof(buf) - 1 &&
+	       (n = read(fd, buf + got, sizeof(buf) - 1 - got)) > 0)
+		got += n;
+	close(fd);
+	buf[got] = 0;
+	for (line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
+		for (nd = needles; *nd; nd++)
+			if (strstr(line, *nd)) {
+				say("%s: %s\n", path, line);
+				break;
+			}
+}
+
+/*
+ * Panel reset line (GPIO3_A0 = pin 96), panel supply and the DRM state, all
+ * read-only from debugfs (test 8, docs/restore-120.md).
+ */
+static void panel_state(const char *stage)
+{
+	static const char *const pin[] = { "(gpio3-0)", NULL };
+	static const char *const gpio[] = { "gpio-96 ", "reset", NULL };
+	static const char *const reg[] = { "lcd", "regulator  ", NULL };
+	static const char *const drm[] = { "crtc[", "plane[", "connector[",
+		"active=", "enable=", "fb=", "mode:", "crtc=", "size=", NULL };
+	char path[300];
+	DIR *d = opendir("/sys/kernel/debug/pinctrl");
+	struct dirent *e;
+
+	say("---- panel state (%s) ----\n", stage);
+	while (d && (e = readdir(d))) {
+		if (e->d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof(path), "/sys/kernel/debug/pinctrl/%s/pinmux-pins", e->d_name);
+		grep_file(path, pin);
+		snprintf(path, sizeof(path), "/sys/kernel/debug/pinctrl/%s/pinconf-pins", e->d_name);
+		grep_file(path, pin);
+	}
+	if (d)
+		closedir(d);
+	grep_file("/sys/kernel/debug/gpio", gpio);
+	grep_file("/sys/kernel/debug/regulator/regulator_summary", reg);
+	grep_file("/sys/kernel/debug/dri/0/state", drm);
+}
+
 static void inventory(const char *stage)
 {
 	say("---- inventory (%s) ----\n", stage);
@@ -176,6 +354,7 @@ static void inventory(const char *stage)
 	list_dir("/sys/class/regulator");
 	list_dir("/sys/bus/platform/drivers/rockchip-drm");
 	dump_file("/sys/kernel/debug/devices_deferred");
+	thermal();
 }
 
 int main(void)
@@ -192,17 +371,37 @@ int main(void)
 	dump_file("/proc/cmdline");
 	inventory("t=0");
 
-	sleep(3);
+	wait_logging(3);
 	inventory("t=3s");
+	dsi_regs("t=3s");
+	panel_state("t=3s");
 
 	write_file("/sys/class/backlight/backlight/brightness", "200");
 	dump_file("/sys/class/backlight/backlight/actual_brightness");
 
-	sleep(10);
+	wait_logging(10);
 	color_bars();
+	dsi_regs("after colour bars");
+	panel_state("after colour bars");
 
-	say("holding for %d s, then warm reboot to stock\n", HOLD_SECONDS);
-	sleep(HOLD_SECONDS);
+	say("VOP colour bars for %d s\n", VOP_BARS_SECONDS);
+	wait_logging(VOP_BARS_SECONDS);
+
+	list_dir(VPG_DIR);
+	say("DSI pattern generator ON, vertical bars, for %d s\n", VPG_SECONDS);
+	write_file(VPG_DIR "/vpg_horizontal", "0");
+	write_file(VPG_DIR "/vpg", "1");
+	dump_file(VPG_DIR "/vpg");
+	regdump("dsi", 0xff450000, 0x100, "pclk_mipi_dsi");
+	wait_logging(VPG_SECONDS);
+
+	say("DSI pattern generator ON, horizontal bars, for %d s\n", VPG_SECONDS);
+	write_file(VPG_DIR "/vpg_horizontal", "1");
+	dump_file(VPG_DIR "/vpg_horizontal");
+	wait_logging(VPG_SECONDS);
+
+	write_file(VPG_DIR "/vpg", "0");
+	say("DSI pattern generator OFF\n");
 	say("rebooting\n");
 	sync();
 	reboot(RB_AUTOBOOT);

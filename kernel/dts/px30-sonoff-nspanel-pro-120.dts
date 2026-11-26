@@ -333,7 +333,13 @@
 	};
 };
 
+/*
+ * The SoC is a PX30S: the stock U-Boot switches the CPU to the px30s OPP
+ * table (seen in the live stock device tree), which it only does on a
+ * PX30S. Its video PHY is the 2.5 GHz one (kernel/patches/0006).
+ */
 &dsi_dphy {
+	compatible = "rockchip,px30s-dsi-dphy";
 	status = "okay";
 };
 

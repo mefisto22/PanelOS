@@ -1,0 +1,77 @@
+From: PanelOS <panelos@localhost>
+Subject: [PATCH] phy: rockchip: inno-dsidphy: add PX30S support
+
+The Sonoff NSPanel Pro 120 has a PX30S: its stock U-Boot switches the CPU
+to the px30s OPP table, which it only does on a PX30S. The PX30S has the
+2.5 GHz video PHY of the RK3568. The Rockchip vendor kernel
+(phy-rockchip-inno-video-combo-phy.c, px30s_video_phy_plat_data) uses the
+2.5 GHz PLL and timing table for it and clears the TXCLKESC inversion bit
+(digital register 0x01, bit 1) after selecting MIPI mode. In a test boot
+with the PX30 1 GHz settings the DSI host on this board sent no command
+(command FIFO stayed full, DCS read timed out). Add
+"rockchip,px30s-dsi-dphy" with the vendor settings.
+
+diff --git a/Documentation/devicetree/bindings/phy/rockchip,px30-dsi-dphy.yaml b/Documentation/devicetree/bindings/phy/rockchip,px30-dsi-dphy.yaml
+index 83e7c8258..9706f874f 100644
+--- a/Documentation/devicetree/bindings/phy/rockchip,px30-dsi-dphy.yaml
++++ b/Documentation/devicetree/bindings/phy/rockchip,px30-dsi-dphy.yaml
+@@ -16,6 +16,7 @@ properties:
+   compatible:
+     enum:
+       - rockchip,px30-dsi-dphy
++      - rockchip,px30s-dsi-dphy
+       - rockchip,rk3128-dsi-dphy
+       - rockchip,rk3368-dsi-dphy
+       - rockchip,rk3506-dsi-dphy
+diff --git a/drivers/phy/rockchip/phy-rockchip-inno-dsidphy.c b/drivers/phy/rockchip/phy-rockchip-inno-dsidphy.c
+index 30d5e5ddf..cb19f4649 100644
+--- a/drivers/phy/rockchip/phy-rockchip-inno-dsidphy.c
++++ b/drivers/phy/rockchip/phy-rockchip-inno-dsidphy.c
+@@ -222,6 +222,7 @@ struct inno_video_phy_plat_data {
+ 	const unsigned int num_timings;
+ 	enum phy_max_rate max_rate;
+ 	unsigned int max_lanes;
++	bool txclkesc_invert_off;
+ };
+ 
+ struct inno_dsidphy {
+@@ -421,6 +422,9 @@ static void inno_dsidphy_mipi_mode_enable(struct inno_dsidphy *inno)
+ 	/* Select MIPI mode */
+ 	phy_update_bits(inno, REGISTER_PART_LVDS, 0x03,
+ 			MODE_ENABLE_MASK, MIPI_MODE_ENABLE);
++	if (inno->pdata->txclkesc_invert_off)
++		phy_update_bits(inno, REGISTER_PART_DIGITAL, 0x01,
++				INVERT_TXCLKESC_MASK, INVERT_TXCLKESC_DISABLE);
+ 	/* Configure PLL */
+ 	phy_update_bits(inno, REGISTER_PART_ANALOG, 0x03,
+ 			REG_PREDIV_MASK, REG_PREDIV(inno->pll.prediv));
+@@ -770,6 +774,19 @@ static const struct inno_video_phy_plat_data max_2_5ghz_video_phy_plat_data = {
+ 	.max_lanes = 4,
+ };
+ 
++/*
++ * PX30S: the PX30 die revision with the 2.5 GHz PHY of the RK3568. The
++ * Rockchip vendor kernel (phy-rockchip-inno-video-combo-phy.c) uses the
++ * 2.5 GHz PLL and timings for it and turns off the TXCLKESC inversion.
++ */
++static const struct inno_video_phy_plat_data px30s_video_phy_plat_data = {
++	.inno_mipi_dphy_timing_table = inno_mipi_dphy_timing_table_max_2_5ghz,
++	.num_timings = ARRAY_SIZE(inno_mipi_dphy_timing_table_max_2_5ghz),
++	.max_rate = MAX_2_5GHZ,
++	.max_lanes = 4,
++	.txclkesc_invert_off = true,
++};
++
+ static int inno_dsidphy_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -843,6 +860,9 @@ static const struct of_device_id inno_dsidphy_of_match[] = {
+ 	{
+ 		.compatible = "rockchip,px30-dsi-dphy",
+ 		.data = &max_1ghz_video_phy_plat_data,
++	}, {
++		.compatible = "rockchip,px30s-dsi-dphy",
++		.data = &px30s_video_phy_plat_data,
+ 	}, {
+ 		.compatible = "rockchip,rk3128-dsi-dphy",
+ 		.data = &max_1ghz_video_phy_plat_data,
