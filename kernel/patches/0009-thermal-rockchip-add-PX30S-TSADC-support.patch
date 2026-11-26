@@ -1,0 +1,169 @@
+From: PanelOS <panelos@localhost>
+Subject: [PATCH] thermal: rockchip: add PX30S TSADC support
+
+The Sonoff NSPanel Pro 120 has a PX30S. Its TSADC differs from the PX30
+one, so the px30 data read about 115 degC or more at room temperature
+and the hardware TSHUT (CRU) reset the board about a second after the
+probe (NSPanel Pro 120 tests 2 and 3).
+
+The Rockchip vendor kernel (develop-4.19, px30s_tsadc_data) uses for the
+PX30S:
+- a linear sensor, code = 2796 + 2.699 * T[degC], instead of the RK3328
+  code table; here as a 5 degC table for the existing interpolation,
+- GRF_SOC_CON0: the TDC mode bit and sensor trim 7, and no channel
+  inversion in GRF_SOC_CON2 (rk_tsadcv9_initialize),
+- no Q_SEL (rk_tsadcv2_control),
+- a 4 MHz tsadc clock; the board DT sets it with assigned-clock-rates.
+
+Add the "rockchip,px30s-tsadc" compatible with these settings.
+
+diff --git a/Documentation/devicetree/bindings/thermal/rockchip-thermal.yaml b/Documentation/devicetree/bindings/thermal/rockchip-thermal.yaml
+index 9fa5c4c49..317416d0c 100644
+--- a/Documentation/devicetree/bindings/thermal/rockchip-thermal.yaml
++++ b/Documentation/devicetree/bindings/thermal/rockchip-thermal.yaml
+@@ -15,6 +15,7 @@ properties:
+   compatible:
+     enum:
+       - rockchip,px30-tsadc
++      - rockchip,px30s-tsadc
+       - rockchip,rk3228-tsadc
+       - rockchip,rk3288-tsadc
+       - rockchip,rk3328-tsadc
+@@ -125,6 +126,7 @@ allOf:
+           contains:
+             enum:
+               - rockchip,px30-tsadc
++              - rockchip,px30s-tsadc
+               - rockchip,rk3366-tsadc
+               - rockchip,rk3399-tsadc
+               - rockchip,rk3568-tsadc
+diff --git a/drivers/thermal/rockchip_thermal.c b/drivers/thermal/rockchip_thermal.c
+index 08891608b..66d640eef 100644
+--- a/drivers/thermal/rockchip_thermal.c
++++ b/drivers/thermal/rockchip_thermal.c
+@@ -253,7 +253,10 @@ struct rockchip_thermal_data {
+ #define GRF_TSADC_TESTBIT_L			0x0e648
+ #define GRF_TSADC_TESTBIT_H			0x0e64c
+ 
++#define PX30_GRF_SOC_CON0			0x0400
+ #define PX30_GRF_SOC_CON2			0x0408
++#define PX30S_GRF_TSADC_TDC_MODE		(0x10001 << 4)
++#define PX30S_GRF_TSADC_TRIM			(0xf0007 << 0)
+ 
+ #define RK3568_GRF_TSADC_CON			0x0600
+ #define RK3568_GRF_TSADC_ANA_REG0		(0x10001 << 0)
+@@ -487,6 +490,49 @@ static const struct tsadc_table rk3368_code_table[] = {
+ 	{TSADCV3_DATA_MASK, 125000},
+ };
+ 
++/*
++ * The PX30S sensor is linear: code = 2796 + 2.699 * T[degC]
++ * (Rockchip vendor kernel, kNum 2699, bNum 2796).
++ */
++static const struct tsadc_table px30s_code_table[] = {
++	{0, -40000},
++	{2689, -40000},
++	{2702, -35000},
++	{2716, -30000},
++	{2729, -25000},
++	{2743, -20000},
++	{2756, -15000},
++	{2770, -10000},
++	{2783, -5000},
++	{2796, 0},
++	{2809, 5000},
++	{2822, 10000},
++	{2836, 15000},
++	{2849, 20000},
++	{2863, 25000},
++	{2876, 30000},
++	{2890, 35000},
++	{2903, 40000},
++	{2917, 45000},
++	{2930, 50000},
++	{2944, 55000},
++	{2957, 60000},
++	{2971, 65000},
++	{2984, 70000},
++	{2998, 75000},
++	{3011, 80000},
++	{3025, 85000},
++	{3038, 90000},
++	{3052, 95000},
++	{3065, 100000},
++	{3079, 105000},
++	{3092, 110000},
++	{3106, 115000},
++	{3119, 120000},
++	{3133, 125000},
++	{TSADCV2_DATA_MASK, 125000},
++};
++
+ static const struct tsadc_table rk3399_code_table[] = {
+ 	{0, -40000},
+ 	{402, -40000},
+@@ -844,6 +890,24 @@ static void rk_tsadcv7_initialize(struct regmap *grf, void __iomem *regs,
+ 	}
+ }
+ 
++/**
++ * rk_tsadcv9_initialize - initialize the PX30S TSADC controller.
++ * @grf: the general register file will be used to do static set by software
++ * @regs: the base address of tsadc controller
++ * @tshut_polarity: the hardware-controlled active polarity (0:LOW 1:HIGH)
++ *
++ * As rk_tsadcv2_initialize, then the PX30S analog setup in GRF_SOC_CON0:
++ * the TDC mode and the sensor trim. Unlike the PX30 (rk_tsadcv4_initialize)
++ * the channels are not inverted.
++ */
++static void rk_tsadcv9_initialize(struct regmap *grf, void __iomem *regs,
++				  enum tshut_polarity tshut_polarity)
++{
++	rk_tsadcv2_initialize(grf, regs, tshut_polarity);
++	regmap_write(grf, PX30_GRF_SOC_CON0, PX30S_GRF_TSADC_TDC_MODE);
++	regmap_write(grf, PX30_GRF_SOC_CON0, PX30S_GRF_TSADC_TRIM);
++}
++
+ static void rk_tsadcv8_initialize(struct regmap *grf, void __iomem *regs,
+ 				  enum tshut_polarity tshut_polarity)
+ {
+@@ -1120,6 +1184,28 @@ static const struct rockchip_tsadc_chip px30_tsadc_data = {
+ 	},
+ };
+ 
++static const struct rockchip_tsadc_chip px30s_tsadc_data = {
++	/* cpu, gpu */
++	.chn_offset = 0,
++	.chn_num = 2, /* 2 channels for tsadc */
++	.grf_required = true,
++	.tshut_mode = TSHUT_MODE_CRU, /* default TSHUT via CRU */
++	.tshut_temp = 95000,
++	.initialize = rk_tsadcv9_initialize,
++	.irq_ack = rk_tsadcv3_irq_ack,
++	.control = rk_tsadcv2_control, /* no Q_SEL */
++	.get_temp = rk_tsadcv2_get_temp,
++	.set_alarm_temp = rk_tsadcv2_alarm_temp,
++	.set_tshut_temp = rk_tsadcv2_tshut_temp,
++	.set_tshut_mode = rk_tsadcv2_tshut_mode,
++	.table = {
++		.id = px30s_code_table,
++		.length = ARRAY_SIZE(px30s_code_table),
++		.data_mask = TSADCV2_DATA_MASK,
++		.mode = ADC_INCREMENT,
++	},
++};
++
+ static const struct rockchip_tsadc_chip rv1108_tsadc_data = {
+ 	/* cpu */
+ 	.chn_offset = 0,
+@@ -1355,6 +1441,10 @@ static const struct of_device_id of_rockchip_thermal_match[] = {
+ 	{	.compatible = "rockchip,px30-tsadc",
+ 		.data = (void *)&px30_tsadc_data,
+ 	},
++	{
++		.compatible = "rockchip,px30s-tsadc",
++		.data = (void *)&px30s_tsadc_data,
++	},
+ 	{
+ 		.compatible = "rockchip,rv1108-tsadc",
+ 		.data = (void *)&rv1108_tsadc_data,
