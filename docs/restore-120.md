@@ -1608,3 +1608,11 @@ Not written to the panel yet.
 - [MÉRT] "failed to wait phy lock state" appears once per boot in tests 16, 17 and 18 as well; the display works regardless [NYITOTT: cosmetic, timing of the PLL lock poll].
 - Note: an earlier capture process was still running, so the second-boot bytes are interleaved between `tests/uart-test18.bin` (which also holds the complete first boot) and `tests/uart-test18b.bin`. Both are private.
 - Result: the cleaned series is confirmed working. Stock Android restores the stock recovery on the next normal boot.
+
+### Test 19 – cleaned series without patch 0011 (2026-11-26)
+
+- Image: `build/k120diag15no11/recovery-diag15-120.img` (DIAG=15, patches 0001–0008 only), sha256 `e63d25347c2f6997139a1784217be4ea9391515c961f73032ed5d022320e0663`, md5 `c5c26c51c4c471c35b8a937c8571b841`; Image `4289ac6cd0648b9f7734383e0382bc7558e15ccf29840f4ff83121c15c95b2c4`; DTB `ed8951fc838b02557abf1daa9c9ebac120cbf862738ec8d8f99c97b54dcbf38f` (same as test 18).
+- [MÉRT] User report: "működik" – the picture is the same as in test 18.
+- [MÉRT] UART: DSI registers identical to tests 16–18 (ff450094 = 0x3, INT_ST1 0x880 → 0x800 → 0x880 at pattern start), pattern generator ON 26 s / 41 s, OFF 56 s, no jadard warning, one "failed to wait phy lock state" as before. The panel then booted stock Android (stock recovery restored on that boot).
+- [KÖVETKEZTETÉS] Patch 0011 (PLL feedback divider rounded up) is not needed for the display on this unit; the black screen was caused only by the continuous HS clock. Whether to keep it (PLL never below the requested lane rate, as the vendor kernel) is a design choice [NYITOTT].
+- Decision (2026-11-26): patch 0011 removed from the series. The NSPanel Pro 120 kernel now carries 0001–0008; the test 19 image is the reference build of this series.

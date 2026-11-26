@@ -73,7 +73,8 @@
 #           0x93 here and sends the first one). recovery-diag12-120.img.
 #   DIAG=13 the same image as DIAG=11 (0x93 sequence, nspanel_skip_id_read=1),
 #           named recovery-diag13-120.img (test 15: the kernel also carries
-#           patch 0011, the PHY PLL rounded up to 444 Mbit/s as stock).
+#           patch 0011, the PHY PLL rounded up to 444 Mbit/s as stock;
+#           0011 was removed after test 19 showed it is not needed).
 #   DIAG=14 the same DTB and test init as DIAG=13, and the command line also
 #           has panel_jadard_jd9365da_h3.nspanel_clk_lp_idle=1 (patch 0012:
 #           non-continuous DSI clock, clock lane LP-11 during the panel
