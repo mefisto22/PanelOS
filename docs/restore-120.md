@@ -1750,3 +1750,39 @@ Not written to the panel yet.
   - `ensure_instantiated` ran in components of many pages, the off-screen ones among them: `PhotoSky`, `HomeGrid`, `MusicMenu`, `TimersPage`, the alarm and watch settings.
   - [KÖVETKEZTETÉS] Slint visits the whole item tree of all pages on a touch and on a frame, and checks every `if`/`for` repeater in it. The cost grows with the number of pages and elements, not with what changes. On the 120 one core does this in about 20 ms per event.
   - [NYITOTT] Whether the off-screen pages are entered at all (home-slot has `clip: true`, but no `visible:` from `on-view`). Fix candidates: `visible: self.on-view` on the page slots; or pages not made at all while far away. Call chains would need frame pointers (`-C force-frame-pointers=yes`, a full rebuild).
+- v5 bundle: off-screen pages hidden, 2026-11-27 [MÉRT]:
+  - Change in `app/ui/app.slint`, the page slot (`home-slot`): `visible: i == root.warm-page || (self.x > -root.width && self.x < root.width);`. It is the `on-view` test without the screensaver part, so the pages do not all go blank while the screensaver fades.
+  - Build 24 min 21 s, bundle 93 962 240 bytes, SHA-256 `091a6e2ca0cdcf3afd3984764b91010343597aae9b98a8bb36f23bb9c2a974ad`. v4 kept locally as `panelos-ui.squashfs.v4.bak`.
+  - Measured as before (`NSPANEL_FRAME_STATS=1`, about 2 min of swiping and tapping). Only the slow lines are logged, so the counts follow how much was tapped:
+
+    | | v3 | v4 | v5 |
+    |---|---|---|---|
+    | slow loop avg / p90 / max (ms) | 181 / 316 / 435 | 119 / 141 / 266 | 106 / 117 / 293 |
+    | events per slow loop | 6.4 | 1.2 | 1.4 |
+    | touch down avg (ms) | 22 | 25 | 21 |
+    | touch move avg (ms) | 22 | 26 | 23 |
+    | touch up avg / max (ms) | 74 / 148 | 78 / 126 | 68 / 142 |
+    | slow frame avg / max (ms) | 67 / 285 | 55 / 221 | 52 / 219 |
+
+  - [KÖVETKEZTETÉS] Hiding the off-screen pages gains about 10 % (slow loop 119 → 106 ms, up 78 → 68 ms), a move still costs about 23 ms. So most of the per-event cost is not in the hidden pages; it is in what stays: the visible page(s), the always-present layers over the pager and the root.
+  - [NYITOTT] Where the remaining ~20 ms per event and ~70 ms per up go. A profile with call chains (frame pointers) of v5 would tell.
+- Profile with call chains (frame pointers), 2026-11-27 [MÉRT]:
+  - Build: the v5 source with `RUSTFLAGS=-C force-frame-pointers=yes` (`build_app.sh` appends its own flags to it), `CARGO_PROFILE_RELEASE_STRIP=false`, offline as for the symbol build. 30 min. Binary 153 MB; the prologues set `x29` (checked in `Repeater::ensure_updated`). Bundle `panelos-ui-fp.squashfs` 100 855 808 bytes, SHA-256 `23546d0fad7ab10e4b3a951c1a6174ee736e3b4645585920760b0b81ca960493`. The unstripped binary for reading the profile is in `build/perf120/symfs-fp/`.
+  - Recording: `perf record -F 499 --call-graph fp -p <app>` for 150 s, 21 077 samples. The call chains work: on average 44 frames, 14 % of them unresolved (Rust std, Skia and libc have no frame pointers).
+  - The first swap attempt stopped the app, then the SSH session ended with no output, before the bundle swap and the start. Done again step by step (separate SSH calls, the init scripts with `</dev/null >/dev/null`), it worked. The app was down for about half a minute.
+  - The recording caught no swiping: the main thread stayed at about 20 % of a core all through (the idle level). The tapping came after the 150 s window.
+  - Idle, main thread, inclusive: rendering 91 %; inside it `ensure_tree_instantiated` 30 % (once per frame, it walks all instantiated `if`/`for` in the tree and checks their models). Almost all of that runs under the page slots (29 %) and in them the home grid (`HomeGrid`, 22 %), with a `visible:` element in the grid at 12 %. Skia's flush 29 %. Leaves: `Conditional::ensure_updated` 6.9 %, `Repeater::ensure_updated` 5.8 %, atomic reference counts 5.3 %, property updates 3.7 %, spread over many small conditionals (clock, details, music, weather widgets, cells).
+  - [KÖVETKEZTETÉS] At rest, each frame spends about 6 ms only in re-checking the conditionals of the visible page. It is the number of `if`/`for` elements on the home grid, not one costly model.
+  - [NYITOTT] The cost while swiping and of the up event: needs a recording while tapping. v5 is back on the panel.
+- Profile with call chains while swiping, 2026-11-27 [MÉRT]:
+  - Same fp bundle, `perf record -F 499 --call-graph fp` with a 10 min window, stopped early with `kill -INT` after the tapping. 58 376 samples. The active part (17-128 s, main thread about 90 % of a core, 49 452 samples) was read with `perf script --tid <main> --time A,B`. The v5 bundle is back on the panel.
+  - Main thread while swiping, inclusive:
+    - rendering 56.5 %, of it Skia's flush 15.8 %;
+    - touch input (`dispatch_touch` → Slint `process_mouse_input`) 36.6 %; the hit test and the delivery to the items (`send_mouse_event_to_item`) only about 3.5 %;
+    - `ensure_tree_instantiated` 52.6 % in all: 32.5 % called from `process_mouse_input` (once per touch event), 20.0 % from `draw_contents` (once per frame);
+    - timers and animations 2.8 %; the app's own touch code (reading, coalescing, home edit) under 0.5 %.
+  - Inside `ensure_tree_instantiated`: the page slots 50.8 %, and in them the home grid (`HomeGrid`) 37.3 %, of it a repeated element in the grid at 21.2 % and the widget cells at 7.6 %; the timers, music and photo-sky pages a few % each. Leaves: atomic reference counts 9.9 %, building `Vec<VRc>` lists of repeater instances 4.8 %, the condition checks of the `if` elements (`Conditional::ensure_updated`) and the `for` checks a few % each. Making new component instances: 3.6 %.
+  - Each widget cell of the home grid (`HomeWidget`, `ui/home.slint`) has an `if` for every widget kind (13), and the widgets have more inside; all of them are checked on every walk.
+  - [KÖVETKEZTETÉS] The stall per touch event is Slint 1.18.1's `process_mouse_input`, which first walks the whole instantiated item tree (`ensure_tree_instantiated`) to check every `if`/`for`. It costs about 20 ms on the 120 because of the number of conditionals on the home grid. Each frame does the same walk once more. The app's own code is not the cost.
+  - [NYITOTT] Fix options: (1) a newer Slint, if it no longer walks the tree on every pointer event or does it cheaper; (2) a patched `i-slint-core` (vendored like the Skia renderer) that skips the walk when no repeater is dirty; (3) fewer conditionals in the home grid (for example the 13 widget `if`s per cell).
+

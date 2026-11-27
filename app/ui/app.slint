@@ -998,6 +998,8 @@ export component AppWindow inherits Window {
                 clip: true;
                 // (partly) on screen: a page off screen stands still (its clocks' seconds do not run)
                 property <bool> on-view: !root.screensaver-on && (i == root.warm-page || (self.x > -root.width && self.x < root.width));
+                // a page wholly off screen is not drawn and not walked (no hit tests, no updates of its if/for elements)
+                visible: i == root.warm-page || (self.x > -root.width && self.x < root.width);
 
                 // several weather pages may each have their own background and widgets; the weather details page is such a
                 // page too, with weather widgets only
