@@ -13,8 +13,8 @@ stock firmware (U-Boot, device tree, ramdisk), **[assumption]** not proven,
 
 | level | situation | way back | 120 status |
 |---|---|---|---|
-| L0 | stock Android runs | ADB root, write unmounted partitions back (`misc`, `recovery`) | [measured] ADB root and safe reads work; writes not tried |
-| L1 | PanelOS runs | `nspanel-bootmode android`, then the stock Android repairs `recovery` | [open] no PanelOS on the 120 yet |
+| L0 | stock Android runs | ADB root, write unmounted partitions back (`misc`, `recovery`) | [measured] ADB root and safe reads work; `recovery` written and verified over ADB in every test boot (tests 1–23); `misc` not written over ADB |
+| L1 | PanelOS runs | `nspanel-bootmode android`, then the stock Android repairs `recovery` | [open] PanelOS runs on the 120 since test 23 (one-shot boot, misc all zero); `nspanel-bootmode open`/`android` not tried yet (G8) |
 | L2 | nothing starts, U-Boot intact | U-Boot rockusb Loader mode over USB, write `misc` | [measured] entry via `adb reboot loader` and reads below sector 65536 work (G4b, G5); reads above return 0xCC; `wl` to `misc` accepted and read back equal (G6a, identical content); writes above 65536 not tried (G6b) |
 | L3 | U-Boot or idbloader broken | boot ROM MaskROM mode, PX30 loader blob, write the first 8 MiB, `uboot`, `trust` | [open] entry method unknown; the first 8 MiB are backed up since G1 |
 
@@ -1804,3 +1804,80 @@ nothing it read last time changed (`app/vendor/README.md`).
   46 frames/s, interval p99 72 ms (v5: 35/s, p99 137 ms). The slow loops walked 11–17 `if`/`for`
   subtrees and skipped 105–139.
 - Checked by eye while measuring: every element appeared and updated as with v5.
+
+### G8: default boot – PanelOS on every start (misc boot command) [planned, needs consent]
+
+Until now every PanelOS start on the 120 was a one-shot boot (`adb reboot recovery`): the next normal
+start runs the stock Android, which rewrites `recovery`, so PanelOS has to be flashed again. The 86 makes
+PanelOS the default with `nspanel-bootmode open` (docs/bringup.md, "The recovery slot and the default
+boot"). This gate does the same on the 120.
+
+Findings before the gate (2026-11-27, read only):
+
+- [MÉRT] `recovery` (mmcblk0p7) holds exactly the test 23 image: SHA-256 of its first 59 680 768 bytes =
+  `19b0a4f2…` = `build/full120/recovery-dev-120.img`.
+- [MÉRT] `misc` (mmcblk0p3, 8192 sectors) is all zero; `nspanel-bootmode status` on the panel:
+  `default boot: normal (misc command: '')`. The tool is in the image (`/usr/sbin/nspanel-bootmode`, same
+  file as the 86) and finds `misc` by its partition name.
+- [KÓD] The stock 120 U-Boot (`U-Boot 2017.09 (Feb 10 2026 …)`) has the Rockchip boot-mode code with the
+  BCB from `misc`: strings `boot mode: recovery (misc)`, `Load the Boot Control Block (BCB)`,
+  `WARNING: Unable to load the BCB.`, next to `recovery (key)`, `(cmd)`, `(env)`, `(usb)`.
+  [KÖVETKEZTETÉS] Same mechanism and BCB offset (16 KiB into `misc`) as on the 86, where it is measured.
+- [KÖVETKEZTETÉS] `/mnt/persist` is the stock `cache` partition (mmcblk0p10). With the default boot set the
+  stock Android no longer starts, so neither `recovery` nor `cache` is touched by it: the GPU bundle and the
+  v6 UI bundle stay where they are. No new image is needed for this gate; since test 23 only the app (now in
+  the UI bundle) and the GPU defconfig changed, not the kernel, the rootfs or the tools.
+- [NYITOTT] Whether `reboot loader` (reboot-mode register) still reaches Loader mode while the `misc`
+  command is set (in Rockchip's code the `misc` command may win over the register). The way back does not
+  depend on it: L1 over SSH, or the `UBOOT` pad at power-on (G4, the key is checked before the boot mode).
+
+Steps (each one only with the user's consent):
+
+1. **Write the boot command** (`misc` write, over SSH, PanelOS keeps running):
+   `p.sh 'nspanel-bootmode open'`, then `p.sh 'nspanel-bootmode status; dd if=/dev/mmcblk0p3 bs=512 skip=32 count=1 2>/dev/null | od -A d -c | head -8'`.
+   Pass: `default boot: open system`; `boot-recovery` at offset 0 and `recovery\n` at offset 64 of the
+   BCB; the rest of `misc` still zero.
+2. **Warm restart** (`p.sh 'sync; reboot'`), optionally with a UART capture (receive only, new file name).
+   Pass: SSH answers again, small uptime, `nspanel-bootmode status` = open system, `recovery` SHA-256
+   unchanged, `/opt/panelos-web` and `/opt/panelos-ui` mounted, the GPU app runs; on UART
+   `boot mode: recovery (misc)`.
+3. **Cold start** (the user unplugs the micro-USB for 10 s). Pass: as in step 2.
+
+Way back:
+
+- PanelOS runs: `p.sh 'nspanel-bootmode android'`, then a restart → stock Android, which restores its
+  `recovery` (L1). PanelOS is then gone until the next flash.
+- PanelOS does not start: `UBOOT` pad to ground at power-on → Loader (G4), `rkdeveloptool wl 32768 misc.img`
+  from the backup (G6a, inside the read window), `rd` → stock Android (L2).
+
+#### G8 step 1 result (2026-11-27, with the user's consent)
+
+- [MÉRT] `p.sh 'nspanel-bootmode open'` → `default boot: open system (misc command: boot-recovery)`, rc 0.
+- [MÉRT] Read back: `status` = open system; BCB (sector 32 of `misc`) has `boot-recovery` at offset 0 and
+  `recovery\n` at offset 64, 22 non-zero bytes in its 2048 bytes (13 + 9, nothing else); sectors 0–31 and
+  36–8191 of `misc` still all zero. `recovery` unchanged (SHA-256 `19b0a4f2…`).
+- PanelOS keeps running; no restart yet. Next: step 2 (warm restart), with consent.
+
+#### G8 step 2 result (2026-11-27, warm restart, with the user's consent, no UART)
+
+- [MÉRT] `p.sh 'sync; reboot'` at 23:09:18 (Mac time); SSH answered again at 23:09:35 with an uptime of
+  10.8 s, so the panel was back in PanelOS about 17 s after the command.
+- [MÉRT] After the restart: `nspanel-bootmode status` = open system; `recovery` unchanged (`19b0a4f2…`);
+  `/mnt/persist` (ext4), `/opt/panelos-web` and `/opt/panelos-ui` mounted; UI bundle still v6
+  (`9c7b8513…`); the app runs on the GPU (libgallium/panfrost mapped, renderD128 open), connected to Home
+  Assistant and reloaded its dashboard within 20 s; Wi-Fi up; 43 °C. S41testboot logged nothing (default
+  boot = open system, as intended).
+- [KÖVETKEZTETÉS] The stock 120 U-Boot honours the `misc` command over the "normal" reboot mode the kernel
+  writes. Not seen directly (no UART this time).
+- Next: step 3 (cold start, micro-USB unplugged for 10 s), with consent.
+
+#### G8 step 3 result (2026-11-27, cold start)
+
+- The user unplugged the micro-USB for 10 s and plugged it back (reported by the user; pstore is not
+  mounted on PanelOS, so a cold start cannot be told from a warm one in the log).
+- [MÉRT] SSH answered at 23:13:47 with an uptime of 10.6 s. As in step 2: `nspanel-bootmode status` = open
+  system, `recovery` unchanged (`19b0a4f2…`), `/mnt/persist`, `/opt/panelos-web` and `/opt/panelos-ui`
+  mounted, UI bundle v6 (`9c7b8513…`), the app on the GPU connected to Home Assistant and reloaded its
+  dashboard, Wi-Fi up, 44 °C, no panic or image error in the log.
+- **G8 passed:** on the 120 PanelOS now starts on every start, warm or cold; the stock Android no longer
+  runs and therefore no longer rewrites `recovery`. L1 (`nspanel-bootmode android`) is still untried.
