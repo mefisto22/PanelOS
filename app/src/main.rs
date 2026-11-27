@@ -1218,7 +1218,30 @@ fn refresh_clocks(ui: &AppWindow, s: &UiState) {
     pages::keep_insts(&ui.get_clock_inst(), list.len());
 }
 
+/// Development (NSPANEL_FRAME_STATS): a part of the UI thread's work over 30 ms is logged when it ends,
+/// to find what holds the UI thread when a page changes.
+struct SlowPart(&'static str, Instant);
+
+impl SlowPart {
+    fn new(name: &'static str) -> Self {
+        SlowPart(name, Instant::now())
+    }
+}
+
+impl Drop for SlowPart {
+    fn drop(&mut self) {
+        #[cfg(feature = "gpu")]
+        if gpu::FRAME_STATS.load(Ordering::Relaxed) {
+            let ms = self.1.elapsed().as_secs_f32() * 1000.0;
+            if ms > 30.0 {
+                eprintln!("nspanel-app: slow {}: {ms:.0} ms", self.0);
+            }
+        }
+    }
+}
+
 fn refresh_pages(ui: &AppWindow) {
+    let _slow = SlowPart::new("refresh_pages");
     let art = with_state(|s| {
         let theme = first_page_option(s, "home", "theme")
             .and_then(|v| v.as_i64())
@@ -1393,6 +1416,7 @@ fn rewarm(ui: &AppWindow) {
 
 /// The page list and what the integration's configuration changes.
 fn apply_panel_config(ui: &AppWindow) {
+    let _slow = SlowPart::new("apply_panel_config");
     // copies of the uploaded sounds the settings use: fetched when missing, dropped when unused
     with_state(|s| sounds::keep(&used_sounds(s)));
     // the panel's speech recognition (stop words while a timer rings)
@@ -3002,6 +3026,7 @@ fn start_pairing(ui: &AppWindow) {
 }
 
 fn handle_event(ui: &AppWindow, event: Event) {
+    let _slow = SlowPart::new("handle_event");
     // Home Assistant asking something of the panel stirs the clocks (the live preview's screenshots and the list of
     // notifications sent at every connection do not)
     let asked = match &event {
@@ -4353,6 +4378,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = (width, height);
         gpu::GpuWindow::new(Rc::clone(&display)).map_err(|e| format!("GPU renderer: {e}"))?
     };
+    // A screen larger than the 480 x 480 the UI is made for: scale it to the
+    // screen's width (top aligned; the rest stays black).
+    if width.min(height) > 480 {
+        let scale = width.min(height) as f32 / 480.0;
+        *platform::UI_SCALE.lock().unwrap() = scale;
+        window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        eprintln!("nspanel-app: screen {width}x{height}, UI scaled by {scale}");
+    }
     slint::platform::set_platform(Box::new(platform::PanelPlatform::new(Rc::clone(&window), display, touch)))
         .map_err(|e| format!("set_platform: {e:?}"))?;
 
@@ -4683,6 +4716,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let weak = ui.as_weak();
     ui.on_page_changed(move |now| {
+        let _slow = SlowPart::new("page_changed");
         platform::note_activity();
         // Pages that fetch while on screen (cameras) start or stop.
         if let Some(ui) = weak.upgrade() {
