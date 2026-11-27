@@ -668,16 +668,22 @@
 	status = "okay";
 };
 
+/*
+ * Only VOPB drives the DSI panel. With vopl, vopl_mmu or vopb_mmu enabled
+ * the VOP IOMMU fails its raw reset and vop_bind returns -14 on this panel
+ * (test 21, 2026-11-26); every test image that showed a picture had all
+ * three disabled. VOPB then scans out of physically contiguous CMA memory.
+ */
 &vopb_mmu {
-	status = "okay";
+	status = "disabled";
 };
 
 &vopl {
-	status = "okay";
+	status = "disabled";
 };
 
 &vopl_mmu {
-	status = "okay";
+	status = "disabled";
 };
 
 &wdt {

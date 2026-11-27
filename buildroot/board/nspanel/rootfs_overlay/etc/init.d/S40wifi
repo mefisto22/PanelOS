@@ -20,12 +20,30 @@ WIFI_TIMEOUT=150
 
 log() { echo "<5>nspanel-wifi: $*" > /dev/kmsg; }
 
-xml_value() {
-	# $1 = name attribute; prints the unquoted, entity-decoded string value
-	sed -n "s/.*<string name=\"$1\">&quot;\(.*\)&quot;<\/string>.*/\1/p" "$CFG" | head -n 1 |
-		sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&amp;/\&/g'
+IMPORT_MARK="# nspanel: imported from the stock Android"
+
+# Every saved network with a pre-shared key, one per line: SSID, a 0x01 byte,
+# the passphrase (unquoted, entity-decoded), in the order of the Android file.
+xml_networks() {
+	awk '
+	function val(line) {
+		sub(/.*<string name="[A-Za-z]*">&quot;/, "", line)
+		sub(/&quot;<\/string>.*/, "", line)
+		gsub(/&lt;/, "<", line); gsub(/&gt;/, ">", line); gsub(/&quot;/, "\"", line)
+		gsub(/&apos;/, "\047", line); gsub(/&amp;/, "\\&", line)
+		return line
+	}
+	/<Network>/ { ssid = ""; psk = "" }
+	/<string name="SSID">&quot;/ && ssid == "" { ssid = val($0) }
+	/<string name="PreSharedKey">&quot;/ && psk == "" { psk = val($0) }
+	/<\/Network>/ { if (ssid != "" && psk != "") printf "%s\001%s\n", ssid, psk; ssid = ""; psk = "" }
+	' "$1"
 }
 
+# All saved WPA networks of the stock Android, not only the first: its list
+# can start with a network that is not around (the 120 test panel had the
+# Sonoff pairing network first and the home network second).
+# wpa_supplicant picks the one in range.
 config_from_android() {
 	mkdir -p /mnt/android
 	if ! mount -t ext4 -o ro,noload "$ANDROID_DATA" /mnt/android; then
@@ -33,25 +51,39 @@ config_from_android() {
 		return 1
 	fi
 	CFG=/mnt/android/misc/wifi/WifiConfigStore.xml
-	ssid=""
-	psk=""
-	if [ -r "$CFG" ]; then
-		ssid=$(xml_value SSID)
-		psk=$(xml_value PreSharedKey)
-	fi
+	umask 077
+	nets=/tmp/wifi-import.$$
+	: > "$nets"
+	[ -r "$CFG" ] && xml_networks "$CFG" > "$nets"
 	umount /mnt/android
-	if [ -z "$ssid" ] || [ -z "$psk" ]; then
+	sep=$(printf '\001')
+	names=""
+	{
+		echo "ctrl_interface=/var/run/wpa_supplicant"
+		echo "$IMPORT_MARK"
+		while IFS="$sep" read -r ssid psk; do
+			[ -n "$ssid" ] && [ -n "$psk" ] || continue
+			wpa_passphrase "$ssid" "$psk" | grep -v '^[[:space:]]*#psk=' || continue
+			names="$names \"$ssid\""
+		done < "$nets"
+	} > "$WIFI_CONF.new"
+	rm -f "$nets"
+	unset psk
+	if ! grep -q '^network=' "$WIFI_CONF.new"; then
+		rm -f "$WIFI_CONF.new"
 		log "no saved WPA network found in the stock Android config"
 		return 1
 	fi
-	umask 077
-	{
-		echo "ctrl_interface=/var/run/wpa_supplicant"
-		wpa_passphrase "$ssid" "$psk" | grep -v '^[[:space:]]*#psk='
-	} > "$WIFI_CONF"
-	unset psk
-	log "using saved network \"$ssid\""
+	mv "$WIFI_CONF.new" "$WIFI_CONF"
+	log "using saved networks:$names"
 	return 0
+}
+
+# A saved config from the first version of the import above: one network
+# (Android's first), written by this script, so no import mark, and no
+# priority line (the app writes one into every network it saves).
+old_import() {
+	! grep -q "^$IMPORT_MARK" "$1" && ! grep -q 'priority=' "$1"
 }
 
 # Seconds to wait for wlan0 ($1).
@@ -121,7 +153,12 @@ start_wifi() {
 		ls /sys/class/net > /dev/kmsg
 		exit 0
 	fi
-	if [ -s "$SAVED_CONF" ]; then
+	if [ -s "$SAVED_CONF" ] && old_import "$SAVED_CONF" && config_from_android; then
+		umask 077
+		cp "$WIFI_CONF" "$SAVED_CONF.new" && mv "$SAVED_CONF.new" "$SAVED_CONF"
+		sync
+		log "replaced the one-network import with all networks of the stock Android"
+	elif [ -s "$SAVED_CONF" ]; then
 		umask 077
 		cp "$SAVED_CONF" "$WIFI_CONF"
 		log "using the saved Wi-Fi config"
