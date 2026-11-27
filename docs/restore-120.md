@@ -1786,3 +1786,21 @@ Not written to the panel yet.
   - [KÖVETKEZTETÉS] The stall per touch event is Slint 1.18.1's `process_mouse_input`, which first walks the whole instantiated item tree (`ensure_tree_instantiated`) to check every `if`/`for`. It costs about 20 ms on the 120 because of the number of conditionals on the home grid. Each frame does the same walk once more. The app's own code is not the cost.
   - [NYITOTT] Fix options: (1) a newer Slint, if it no longer walks the tree on every pointer event or does it cheaper; (2) a patched `i-slint-core` (vendored like the Skia renderer) that skips the walk when no repeater is dirty; (3) fewer conditionals in the home grid (for example the 13 widget `if`s per cell).
 
+### v6: Slint skips unchanged `if`/`for` subtrees (patched i-slint-core)
+
+The swipe profile showed Slint's instantiation walk (`WindowInner::ensure_tree_instantiated`,
+before every pointer event and every frame) taking about half of the UI thread; Slint 1.19.1 and
+master walk the whole tree the same way. `app/vendor/i-slint-core` (1.18.1, through
+`[patch.crates-io]`) lets each `Repeater` and `Conditional` skip the walk of its instances when
+nothing it read last time changed (`app/vendor/README.md`).
+
+- `NSPANEL_SLINT_FULLWALK=1` brings back the full walk (to compare, or if something does not appear).
+- With `NSPANEL_FRAME_STATS=1` the slow-loop lines end with `if/for subtrees walked N, skipped M`.
+- Build: `panelos-ui.squashfs` 93888512 bytes,
+  SHA-256 `9c7b8513e41ff491e3e0a0071875a6003cece9459c018efa772a0f4cfd85976c`.
+- Measured on the 120 against v5 (`NSPANEL_FRAME_STATS=1`, about 1.5 minutes of swiping and tapping, slow lines only):
+  turns of the event loop over 80 ms 2 (v5: 78; avg 86 ms, v5: 106 ms); touch release avg 35 ms, max 48 ms
+  (v5: 68 / 142 ms); no touch move over the threshold (v5: 26, avg 23 ms); busiest 5 s while swiping
+  46 frames/s, interval p99 72 ms (v5: 35/s, p99 137 ms). The slow loops walked 11–17 `if`/`for`
+  subtrees and skipped 105–139.
+- Checked by eye while measuring: every element appeared and updated as with v5.

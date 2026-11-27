@@ -189,6 +189,8 @@ struct LoopTimes {
     tdisp: f32,
     tcount: usize,
     dev: f32,
+    // `if`/`for` subtrees the instantiation walk went into and skipped (the patched i-slint-core, see vendor/README.md)
+    walks: (u32, u32),
 }
 
 #[cfg(feature = "gpu")]
@@ -745,6 +747,9 @@ impl Platform for PanelPlatform {
         loop {
             let stats = loop_stats_on();
             let mut times = LoopTimes::default();
+            if stats {
+                times.walks = i_slint_core::model::instantiation_counters();
+            }
             let mut t = Instant::now();
             self.wakeup.drain();
             if stats {
@@ -896,11 +901,14 @@ impl Platform for PanelPlatform {
                 times.input += times.dev;
                 let total = times.jobs + times.timers + times.draw + times.input;
                 if total > 80.0 {
+                    let (walks, skips) = i_slint_core::model::instantiation_counters();
                     eprintln!(
                         "nspanel-app: slow loop: {total:.0} ms = jobs {:.0} + timers {:.0} + draw {:.0} + input {:.0} \
-                         (pre {:.0}, display {:.0}, touch read {:.0}, touch dispatch {:.0} for {} events, dev {:.0})",
+                         (pre {:.0}, display {:.0}, touch read {:.0}, touch dispatch {:.0} for {} events, dev {:.0}; \
+                         if/for subtrees walked {}, skipped {})",
                         times.jobs, times.timers, times.draw, times.input,
-                        times.pre, times.disp, times.tread, times.tdisp, times.tcount, times.dev
+                        times.pre, times.disp, times.tread, times.tdisp, times.tcount, times.dev,
+                        walks.wrapping_sub(times.walks.0), skips.wrapping_sub(times.walks.1)
                     );
                 }
             }

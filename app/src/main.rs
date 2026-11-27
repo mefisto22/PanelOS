@@ -4295,6 +4295,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Programs the app starts (wpa_cli, iw, the web helper) use their own.
     #[cfg(feature = "gpu")]
     std::env::remove_var("LD_LIBRARY_PATH");
+    // Development: NSPANEL_SLINT_FULLWALK=1 makes Slint walk every `if`/`for` subtree before each frame and
+    // pointer event, as unpatched Slint 1.18.1 does (the patched i-slint-core skips the unchanged ones).
+    i_slint_core::model::set_full_instantiation_walk(std::env::var_os("NSPANEL_SLINT_FULLWALK").is_some());
     if std::env::var_os("TZ").is_none() {
         std::env::set_var("TZ", DEFAULT_TZ);
     }
