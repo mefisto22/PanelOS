@@ -13,8 +13,8 @@ stock firmware (U-Boot, device tree, ramdisk), **[assumption]** not proven,
 
 | level | situation | way back | 120 status |
 |---|---|---|---|
-| L0 | stock Android runs | ADB root, write unmounted partitions back (`misc`, `recovery`) | [measured] ADB root and safe reads work; writes not tried |
-| L1 | PanelOS runs | `nspanel-bootmode android`, then the stock Android repairs `recovery` | [open] no PanelOS on the 120 yet |
+| L0 | stock Android runs | ADB root, write unmounted partitions back (`misc`, `recovery`) | [measured] ADB root and safe reads work; `recovery` written and verified over ADB in every test boot (tests 1–23); `misc` not written over ADB |
+| L1 | PanelOS runs | `nspanel-bootmode android`, then the stock Android repairs `recovery` | [open] PanelOS runs on the 120 since test 23 (one-shot boot, misc all zero); `nspanel-bootmode open`/`android` not tried yet (G8) |
 | L2 | nothing starts, U-Boot intact | U-Boot rockusb Loader mode over USB, write `misc` | [measured] entry via `adb reboot loader` and reads below sector 65536 work (G4b, G5); reads above return 0xCC; `wl` to `misc` accepted and read back equal (G6a, identical content); writes above 65536 not tried (G6b) |
 | L3 | U-Boot or idbloader broken | boot ROM MaskROM mode, PX30 loader blob, write the first 8 MiB, `uboot`, `trust` | [open] entry method unknown; the first 8 MiB are backed up since G1 |
 
@@ -1750,3 +1750,134 @@ Not written to the panel yet.
   - `ensure_instantiated` ran in components of many pages, the off-screen ones among them: `PhotoSky`, `HomeGrid`, `MusicMenu`, `TimersPage`, the alarm and watch settings.
   - [KÖVETKEZTETÉS] Slint visits the whole item tree of all pages on a touch and on a frame, and checks every `if`/`for` repeater in it. The cost grows with the number of pages and elements, not with what changes. On the 120 one core does this in about 20 ms per event.
   - [NYITOTT] Whether the off-screen pages are entered at all (home-slot has `clip: true`, but no `visible:` from `on-view`). Fix candidates: `visible: self.on-view` on the page slots; or pages not made at all while far away. Call chains would need frame pointers (`-C force-frame-pointers=yes`, a full rebuild).
+- v5 bundle: off-screen pages hidden, 2026-11-27 [MÉRT]:
+  - Change in `app/ui/app.slint`, the page slot (`home-slot`): `visible: i == root.warm-page || (self.x > -root.width && self.x < root.width);`. It is the `on-view` test without the screensaver part, so the pages do not all go blank while the screensaver fades.
+  - Build 24 min 21 s, bundle 93 962 240 bytes, SHA-256 `091a6e2ca0cdcf3afd3984764b91010343597aae9b98a8bb36f23bb9c2a974ad`. v4 kept locally as `panelos-ui.squashfs.v4.bak`.
+  - Measured as before (`NSPANEL_FRAME_STATS=1`, about 2 min of swiping and tapping). Only the slow lines are logged, so the counts follow how much was tapped:
+
+    | | v3 | v4 | v5 |
+    |---|---|---|---|
+    | slow loop avg / p90 / max (ms) | 181 / 316 / 435 | 119 / 141 / 266 | 106 / 117 / 293 |
+    | events per slow loop | 6.4 | 1.2 | 1.4 |
+    | touch down avg (ms) | 22 | 25 | 21 |
+    | touch move avg (ms) | 22 | 26 | 23 |
+    | touch up avg / max (ms) | 74 / 148 | 78 / 126 | 68 / 142 |
+    | slow frame avg / max (ms) | 67 / 285 | 55 / 221 | 52 / 219 |
+
+  - [KÖVETKEZTETÉS] Hiding the off-screen pages gains about 10 % (slow loop 119 → 106 ms, up 78 → 68 ms), a move still costs about 23 ms. So most of the per-event cost is not in the hidden pages; it is in what stays: the visible page(s), the always-present layers over the pager and the root.
+  - [NYITOTT] Where the remaining ~20 ms per event and ~70 ms per up go. A profile with call chains (frame pointers) of v5 would tell.
+- Profile with call chains (frame pointers), 2026-11-27 [MÉRT]:
+  - Build: the v5 source with `RUSTFLAGS=-C force-frame-pointers=yes` (`build_app.sh` appends its own flags to it), `CARGO_PROFILE_RELEASE_STRIP=false`, offline as for the symbol build. 30 min. Binary 153 MB; the prologues set `x29` (checked in `Repeater::ensure_updated`). Bundle `panelos-ui-fp.squashfs` 100 855 808 bytes, SHA-256 `23546d0fad7ab10e4b3a951c1a6174ee736e3b4645585920760b0b81ca960493`. The unstripped binary for reading the profile is in `build/perf120/symfs-fp/`.
+  - Recording: `perf record -F 499 --call-graph fp -p <app>` for 150 s, 21 077 samples. The call chains work: on average 44 frames, 14 % of them unresolved (Rust std, Skia and libc have no frame pointers).
+  - The first swap attempt stopped the app, then the SSH session ended with no output, before the bundle swap and the start. Done again step by step (separate SSH calls, the init scripts with `</dev/null >/dev/null`), it worked. The app was down for about half a minute.
+  - The recording caught no swiping: the main thread stayed at about 20 % of a core all through (the idle level). The tapping came after the 150 s window.
+  - Idle, main thread, inclusive: rendering 91 %; inside it `ensure_tree_instantiated` 30 % (once per frame, it walks all instantiated `if`/`for` in the tree and checks their models). Almost all of that runs under the page slots (29 %) and in them the home grid (`HomeGrid`, 22 %), with a `visible:` element in the grid at 12 %. Skia's flush 29 %. Leaves: `Conditional::ensure_updated` 6.9 %, `Repeater::ensure_updated` 5.8 %, atomic reference counts 5.3 %, property updates 3.7 %, spread over many small conditionals (clock, details, music, weather widgets, cells).
+  - [KÖVETKEZTETÉS] At rest, each frame spends about 6 ms only in re-checking the conditionals of the visible page. It is the number of `if`/`for` elements on the home grid, not one costly model.
+  - [NYITOTT] The cost while swiping and of the up event: needs a recording while tapping. v5 is back on the panel.
+- Profile with call chains while swiping, 2026-11-27 [MÉRT]:
+  - Same fp bundle, `perf record -F 499 --call-graph fp` with a 10 min window, stopped early with `kill -INT` after the tapping. 58 376 samples. The active part (17-128 s, main thread about 90 % of a core, 49 452 samples) was read with `perf script --tid <main> --time A,B`. The v5 bundle is back on the panel.
+  - Main thread while swiping, inclusive:
+    - rendering 56.5 %, of it Skia's flush 15.8 %;
+    - touch input (`dispatch_touch` → Slint `process_mouse_input`) 36.6 %; the hit test and the delivery to the items (`send_mouse_event_to_item`) only about 3.5 %;
+    - `ensure_tree_instantiated` 52.6 % in all: 32.5 % called from `process_mouse_input` (once per touch event), 20.0 % from `draw_contents` (once per frame);
+    - timers and animations 2.8 %; the app's own touch code (reading, coalescing, home edit) under 0.5 %.
+  - Inside `ensure_tree_instantiated`: the page slots 50.8 %, and in them the home grid (`HomeGrid`) 37.3 %, of it a repeated element in the grid at 21.2 % and the widget cells at 7.6 %; the timers, music and photo-sky pages a few % each. Leaves: atomic reference counts 9.9 %, building `Vec<VRc>` lists of repeater instances 4.8 %, the condition checks of the `if` elements (`Conditional::ensure_updated`) and the `for` checks a few % each. Making new component instances: 3.6 %.
+  - Each widget cell of the home grid (`HomeWidget`, `ui/home.slint`) has an `if` for every widget kind (13), and the widgets have more inside; all of them are checked on every walk.
+  - [KÖVETKEZTETÉS] The stall per touch event is Slint 1.18.1's `process_mouse_input`, which first walks the whole instantiated item tree (`ensure_tree_instantiated`) to check every `if`/`for`. It costs about 20 ms on the 120 because of the number of conditionals on the home grid. Each frame does the same walk once more. The app's own code is not the cost.
+  - [NYITOTT] Fix options: (1) a newer Slint, if it no longer walks the tree on every pointer event or does it cheaper; (2) a patched `i-slint-core` (vendored like the Skia renderer) that skips the walk when no repeater is dirty; (3) fewer conditionals in the home grid (for example the 13 widget `if`s per cell).
+
+### v6: Slint skips unchanged `if`/`for` subtrees (patched i-slint-core)
+
+The swipe profile showed Slint's instantiation walk (`WindowInner::ensure_tree_instantiated`,
+before every pointer event and every frame) taking about half of the UI thread; Slint 1.19.1 and
+master walk the whole tree the same way. `app/vendor/i-slint-core` (1.18.1, through
+`[patch.crates-io]`) lets each `Repeater` and `Conditional` skip the walk of its instances when
+nothing it read last time changed (`app/vendor/README.md`).
+
+- `NSPANEL_SLINT_FULLWALK=1` brings back the full walk (to compare, or if something does not appear).
+- With `NSPANEL_FRAME_STATS=1` the slow-loop lines end with `if/for subtrees walked N, skipped M`.
+- Build: `panelos-ui.squashfs` 93888512 bytes,
+  SHA-256 `9c7b8513e41ff491e3e0a0071875a6003cece9459c018efa772a0f4cfd85976c`.
+- Measured on the 120 against v5 (`NSPANEL_FRAME_STATS=1`, about 1.5 minutes of swiping and tapping, slow lines only):
+  turns of the event loop over 80 ms 2 (v5: 78; avg 86 ms, v5: 106 ms); touch release avg 35 ms, max 48 ms
+  (v5: 68 / 142 ms); no touch move over the threshold (v5: 26, avg 23 ms); busiest 5 s while swiping
+  46 frames/s, interval p99 72 ms (v5: 35/s, p99 137 ms). The slow loops walked 11–17 `if`/`for`
+  subtrees and skipped 105–139.
+- Checked by eye while measuring: every element appeared and updated as with v5.
+
+### G8: default boot – PanelOS on every start (misc boot command) [planned, needs consent]
+
+Until now every PanelOS start on the 120 was a one-shot boot (`adb reboot recovery`): the next normal
+start runs the stock Android, which rewrites `recovery`, so PanelOS has to be flashed again. The 86 makes
+PanelOS the default with `nspanel-bootmode open` (docs/bringup.md, "The recovery slot and the default
+boot"). This gate does the same on the 120.
+
+Findings before the gate (2026-11-27, read only):
+
+- [MÉRT] `recovery` (mmcblk0p7) holds exactly the test 23 image: SHA-256 of its first 59 680 768 bytes =
+  `19b0a4f2…` = `build/full120/recovery-dev-120.img`.
+- [MÉRT] `misc` (mmcblk0p3, 8192 sectors) is all zero; `nspanel-bootmode status` on the panel:
+  `default boot: normal (misc command: '')`. The tool is in the image (`/usr/sbin/nspanel-bootmode`, same
+  file as the 86) and finds `misc` by its partition name.
+- [KÓD] The stock 120 U-Boot (`U-Boot 2017.09 (Feb 10 2026 …)`) has the Rockchip boot-mode code with the
+  BCB from `misc`: strings `boot mode: recovery (misc)`, `Load the Boot Control Block (BCB)`,
+  `WARNING: Unable to load the BCB.`, next to `recovery (key)`, `(cmd)`, `(env)`, `(usb)`.
+  [KÖVETKEZTETÉS] Same mechanism and BCB offset (16 KiB into `misc`) as on the 86, where it is measured.
+- [KÖVETKEZTETÉS] `/mnt/persist` is the stock `cache` partition (mmcblk0p10). With the default boot set the
+  stock Android no longer starts, so neither `recovery` nor `cache` is touched by it: the GPU bundle and the
+  v6 UI bundle stay where they are. No new image is needed for this gate; since test 23 only the app (now in
+  the UI bundle) and the GPU defconfig changed, not the kernel, the rootfs or the tools.
+- [NYITOTT] Whether `reboot loader` (reboot-mode register) still reaches Loader mode while the `misc`
+  command is set (in Rockchip's code the `misc` command may win over the register). The way back does not
+  depend on it: L1 over SSH, or the `UBOOT` pad at power-on (G4, the key is checked before the boot mode).
+
+Steps (each one only with the user's consent):
+
+1. **Write the boot command** (`misc` write, over SSH, PanelOS keeps running):
+   `p.sh 'nspanel-bootmode open'`, then `p.sh 'nspanel-bootmode status; dd if=/dev/mmcblk0p3 bs=512 skip=32 count=1 2>/dev/null | od -A d -c | head -8'`.
+   Pass: `default boot: open system`; `boot-recovery` at offset 0 and `recovery\n` at offset 64 of the
+   BCB; the rest of `misc` still zero.
+2. **Warm restart** (`p.sh 'sync; reboot'`), optionally with a UART capture (receive only, new file name).
+   Pass: SSH answers again, small uptime, `nspanel-bootmode status` = open system, `recovery` SHA-256
+   unchanged, `/opt/panelos-web` and `/opt/panelos-ui` mounted, the GPU app runs; on UART
+   `boot mode: recovery (misc)`.
+3. **Cold start** (the user unplugs the micro-USB for 10 s). Pass: as in step 2.
+
+Way back:
+
+- PanelOS runs: `p.sh 'nspanel-bootmode android'`, then a restart → stock Android, which restores its
+  `recovery` (L1). PanelOS is then gone until the next flash.
+- PanelOS does not start: `UBOOT` pad to ground at power-on → Loader (G4), `rkdeveloptool wl 32768 misc.img`
+  from the backup (G6a, inside the read window), `rd` → stock Android (L2).
+
+#### G8 step 1 result (2026-11-27, with the user's consent)
+
+- [MÉRT] `p.sh 'nspanel-bootmode open'` → `default boot: open system (misc command: boot-recovery)`, rc 0.
+- [MÉRT] Read back: `status` = open system; BCB (sector 32 of `misc`) has `boot-recovery` at offset 0 and
+  `recovery\n` at offset 64, 22 non-zero bytes in its 2048 bytes (13 + 9, nothing else); sectors 0–31 and
+  36–8191 of `misc` still all zero. `recovery` unchanged (SHA-256 `19b0a4f2…`).
+- PanelOS keeps running; no restart yet. Next: step 2 (warm restart), with consent.
+
+#### G8 step 2 result (2026-11-27, warm restart, with the user's consent, no UART)
+
+- [MÉRT] `p.sh 'sync; reboot'` at 23:09:18 (Mac time); SSH answered again at 23:09:35 with an uptime of
+  10.8 s, so the panel was back in PanelOS about 17 s after the command.
+- [MÉRT] After the restart: `nspanel-bootmode status` = open system; `recovery` unchanged (`19b0a4f2…`);
+  `/mnt/persist` (ext4), `/opt/panelos-web` and `/opt/panelos-ui` mounted; UI bundle still v6
+  (`9c7b8513…`); the app runs on the GPU (libgallium/panfrost mapped, renderD128 open), connected to Home
+  Assistant and reloaded its dashboard within 20 s; Wi-Fi up; 43 °C. S41testboot logged nothing (default
+  boot = open system, as intended).
+- [KÖVETKEZTETÉS] The stock 120 U-Boot honours the `misc` command over the "normal" reboot mode the kernel
+  writes. Not seen directly (no UART this time).
+- Next: step 3 (cold start, micro-USB unplugged for 10 s), with consent.
+
+#### G8 step 3 result (2026-11-27, cold start)
+
+- The user unplugged the micro-USB for 10 s and plugged it back (reported by the user; pstore is not
+  mounted on PanelOS, so a cold start cannot be told from a warm one in the log).
+- [MÉRT] SSH answered at 23:13:47 with an uptime of 10.6 s. As in step 2: `nspanel-bootmode status` = open
+  system, `recovery` unchanged (`19b0a4f2…`), `/mnt/persist`, `/opt/panelos-web` and `/opt/panelos-ui`
+  mounted, UI bundle v6 (`9c7b8513…`), the app on the GPU connected to Home Assistant and reloaded its
+  dashboard, Wi-Fi up, 44 °C, no panic or image error in the log.
+- **G8 passed:** on the 120 PanelOS now starts on every start, warm or cold; the stock Android no longer
+  runs and therefore no longer rewrites `recovery`. L1 (`nspanel-bootmode android`) is still untried.
