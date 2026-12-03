@@ -1,0 +1,62 @@
+From: PanelOS
+Subject: [PATCH] panfrost: keep the CPU mapping of BOs in the BO cache
+
+Transient BOs (vertex data, descriptors) go back to the BO cache every frame.
+panfrost_bo_unreference unmapped each one on the way in, and panfrost_bo_create
+mapped it again on the way out, so every reuse cost an munmap, an mmap and a
+page fault for every page written; the cache also relabelled each BO
+"Unused (BO cache)" with one more ioctl. On the NSPanel Pro 120 (PX30, Mali-G31,
+Cortex-A35) this was about 8-9% of the CPU time of drawing a frame.
+
+The mapping now stays while the BO is cached and panfrost_bo_free removes it.
+The "Unused" label is dropped; panfrost_bo_create labels a reused BO anyway.
+A cached BO is still madvised DONTNEED: if the kernel purges it, its pages and
+its mapping go, and panfrost_bo_cache_fetch frees it as before.
+
+--- a/src/gallium/drivers/panfrost/pan_bo.c
++++ b/src/gallium/drivers/panfrost/pan_bo.c
+@@ -102,11 +102,17 @@
+    return NULL;
+ }
+ 
++static void panfrost_bo_munmap(struct panfrost_bo *bo);
++
+ static void
+ panfrost_bo_free(struct panfrost_bo *bo)
+ {
+    PAN_TRACE_FUNC(PAN_TRACE_GL_BO);
+ 
++   /* PanelOS: a cached BO keeps its CPU mapping (see panfrost_bo_unreference),
++    * so the mapping goes away here, when the BO itself does. */
++   panfrost_bo_munmap(bo);
++
+    struct pan_kmod_bo *kmod_bo = bo->kmod_bo;
+    struct pan_kmod_vm *vm = bo->dev->kmod.vm;
+    uint64_t gpu_va = bo->ptr.gpu;
+@@ -287,8 +293,9 @@
+     */
+    panfrost_bo_cache_evict_stale_bos(dev);
+ 
+-   /* Update the label to help debug BO cache memory usage issues */
+-   panfrost_bo_set_label(bo, "Unused (BO cache)");
++   /* PanelOS: no "Unused (BO cache)" label here. It was one more ioctl (and a
++    * string copy in the kernel) for every BO going back to the cache, and
++    * panfrost_bo_create labels the BO again when it is reused. */
+ 
+    /* Must be last */
+    pthread_mutex_unlock(&dev->bo_cache.lock);
+@@ -452,8 +459,12 @@
+     * lock, let's make sure it's still not referenced before freeing it.
+     */
+    if (p_atomic_read(&bo->refcnt) == 0) {
+-      /* When the reference count goes to zero, we need to cleanup */
+-      panfrost_bo_munmap(bo);
++      /* PanelOS: the CPU mapping stays while the BO is in the cache, and
++       * panfrost_bo_free unmaps it. Transient BOs go through the cache every
++       * frame; unmapping them here meant an munmap, an mmap and a page fault
++       * for every page written, each time (about 8% of a frame's CPU time
++       * on the NSPanel Pro 120). A BO the kernel purges while it is evictable
++       * loses its pages and its mapping; panfrost_bo_cache_fetch then frees it. */
+ 
+       if (dev->debug & (PAN_DBG_TRACE | PAN_DBG_SYNC))
+          pandecode_inject_free(dev->decode_ctx, bo->ptr.gpu,
