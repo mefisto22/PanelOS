@@ -1664,3 +1664,89 @@ Not written to the panel yet.
   - One core is 86 % busy, the others 1-5 %: the app's main thread, which has used ~72 % of one core since the start, with the setup screen showing. [KÓD] The image's app is the software renderer (`tools/build_app.sh` builds the GPU variant only with the web bundle's Mesa, which the 120 does not have yet), so the main thread draws the 750x1334 pixels on one Cortex-A35 core. [KÖVETKEZTETÉS] This is the slowness: the renderer is at the limit of one core.
   - GPU: panfrost devfreq runs at 480 MHz, its only OPP; the log rejects the lower ones (950-1050 mV against the 1.1 V minimum of vdd_logic). Not used by the software renderer.
 
+### GPU bundle and GPU app for the 120 (built 2026-11-26/27, on the panel since 2026-11-27)
+
+- `buildroot/configs/panelos_gpu_defconfig`: the web bundle without the browser, Mesa only (Panfrost, EGL, GLES, GBM). [KÓD] In Buildroot 2026.08.1 Panfrost depends on `BR2_PACKAGE_MESA3D_LLVM` and needs the precompiled CL kernels (host Mesa, clang, libclc, SPIR-V tools), so LLVM and clang are built twice (host and target): [MÉRT] 4 h 40 min in the amd64 build container on the Mac (emulated, 5 jobs, peak about 4.3 GB). Result `panelos-gpu.squashfs`, 80 683 008 bytes, sha256 `fad080f550c5de691dcbeee18fdc4f4b6b18a3ee2cdc0c50939ea71e11e234d7` (libgbm, libEGL, libGLESv2, libgallium-26.1.8, gbm/dri_gbm.so, libLLVM-22).
+- GPU app: `GPU=1 tools/build_app.sh` with `BRWEB` = this bundle's output, `PANELOS_UI_DIR=/opt/panelos-ui/share/ui`; 35 min 37 s, 6 warnings (unused code), Cargo.lock unchanged. NEEDED libgbm.so.1, RPATH `/opt/panelos-web/usr/lib`.
+- UI bundle `panelos-ui.squashfs` (`bin/nspanel-app` + `share/ui`, zstd, all root): 93 949 952 bytes, sha256 `05f5e88efbb521e99e44fe9feadfd2b0163e2c070b4b41b0a7f1005844bbeee1`.
+- Both go to `/mnt/persist` (the old Android cache partition, 351 MB free): `panelos-web.squashfs` (the GPU bundle under the web bundle's name, mounted by S50panelos-web) and `panelos-ui.squashfs` (S51panelos-ui). Without the browser helper in it the app keeps its native dashboard. If the GPU app ends within 30 s three times, S90nspanel-app goes back to the image's app until the next start.
+- On the panel 2026-11-27 [MÉRT]: upload over SSH as `cat > file.tmp` (the panel's dropbear has no sftp-server, so plain `scp` fails), about 1.5 min per image over Wi-Fi; sha256 checked on the panel, then renamed. `/mnt/persist` then 49 % used (180 MB free). `S50panelos-web start`, `S51panelos-ui start`, `S90nspanel-app restart`, no reboot. S50 prints a harmless error: `/mnt/persist/panelos-web-data` does not exist (only the browser uses it).
+- The app runs from `/opt/panelos-ui/bin/nspanel-app` and has libgallium-26.1.8, libEGL, libgbm, dri_gbm and libLLVM mapped, with `/dev/dri/renderD128` and `card0` open: it renders with Panfrost. Ready for the display after 951 ms, no exits in the first minutes.
+- CPU [MÉRT]: the app's main thread at 61 % of one core with the dashboard idle (86 % with the software renderer), the whole system about 75 % idle; GPU stays at its only OPP, 480 MHz, 47 °C. [KÖVETKEZTETÉS] The GPU takes over the drawing, but the main thread is still busy with something other than rasterising (redraws while idle?). [NYITOTT] Whether the panel feels faster; what keeps the main thread at 61 % when nothing changes.
+- Back to the software renderer: `touch /tmp/nspanel-gpu-off; /etc/init.d/S90nspanel-app restart` (until the next start), or remove the two files from `/mnt/persist` for good.
+- Frame statistics 2026-11-27 (`NSPANEL_FRAME_STATS=1 /etc/init.d/S90nspanel-app restart`, the env reaches the app through S90; afterwards restarted without it) [MÉRT]:
+  - Home page, nobody touching: 30 frames/s all the time, nearly all of them because an animation runs (not a property change, not a picture); render p50 33.0 ms, p99 33.8 ms; slow frames (40-60 ms) split as items 29-44 ms + flush 10-14 ms, flip wait 0.1 ms. So the frame rate is set by the CPU time of one frame, not by the display.
+  - While paging and tapping: gaps between frames up to 380-424 ms (p99 250-300 ms) with renders of at most 73 ms (items 50 + flush 21): the main thread is busy for a few hundred ms with something other than drawing when a page changes. Other pages render in 15-18 ms p50 and animate less (down to 4.6 frames/s).
+  - [KÓD] What animates on the home page: the weather icons (`WxIcon` in `ui/home.slint`, `animation-tick()` whenever the weather kind is not 0) and the clocks' breathing colon until `platform::calm()` (600 s without activity; the proximity sensor's approaches count as activity, every few minutes in the log).
+  - [KÖVETKEZTETÉS] The 120's screen has about 4.3 times the pixels of the 86 (750×1334, UI scaled by 1.5625), and on one A35 core Skia's recording of the home page takes about 30 ms, so the endless home page animations keep the main thread busy and a tap waits behind them; the GPU only took over the rasterising. [NYITOTT] What blocks the main thread for 300-400 ms on a page change.
+
+### Idle frame cap and main-loop timing (built and on the panel 2026-11-27)
+- [KÓD] `app/src/platform.rs`: when UI_SCALE > 1.2 (the 120) and nobody has touched the screen for 2 s, the GPU loop draws a running animation at most every 100 ms (`NSPANEL_IDLE_FPS`: another gap in ms, 0 = off). Touches, glass frames and pending readbacks draw at once as before. With `NSPANEL_FRAME_STATS=1` the loop also logs `slow loop: N ms = jobs + timers + draw + input` above 80 ms, and `app/src/main.rs` logs `slow <part>` above 30 ms for refresh_pages, apply_panel_config, the page change handler and handle_event.
+- UI bundle `panelos-ui.squashfs` 93 954 048 bytes, SHA-256 `5c0f9554649c63ab9e2fa2a18f040cec634df80d5adfcfe27815a86e4d4a1d2b` (the link needs swap on the build host: 16 GB, removed afterwards). Uploaded with `ssh 'cat > …tmp'`, hash checked on the panel, swapped in with S90 stop, S51 stop, mv, S51 start, S90 start.
+- Results [MÉRT]:
+  - Home page idle: 9.3 frames/s (was 30), render p50 19.3 ms, p99 30 ms; the app at about 27 % of one core (was 61 %).
+  - Other pages idle: 4.2 frames/s, 250 ms apart.
+  - While touching: 15-29 frames/s, render p50 16-17 ms (max 71 ms), but loops of 80-266 ms, almost all of it in the **input** part (70-250 ms; jobs 0-1, timers 0-15, draw 13-72). No `slow <part>` line: the app's own callbacks stay under 30 ms.
+  - [KÖVETKEZTETÉS] The stalls are in handling the input fd and the display events after poll (reading touch events and Slint's pointer dispatch, or the display's event/flip handling), not in drawing or in the app's callbacks.
+  - [NYITOTT] Which of these: needs a finer split of the input part (display events, touch read, per-event dispatch, screen requests).
+- Finer split, UI bundle v3 (SHA-256 `474d24e1d6e682910cf7b3ffd0e0b572b8c453392e85ce858fbab8301d7985bb`, on the panel 2026-11-27; with FRAME_STATS also `slow touch <kind>: home_edit + slint + press` above 20 ms) [MÉRT]:
+  - In the slow loops, 81 % of the time is the touch dispatch. Display events, touch reading, screen requests and the development input are all 0 ms. A slow loop dispatches 6.4 touch events on average (1-15).
+  - Per event, almost all of it is Slint's `dispatch_event`. home_edit and the press callback take 0 ms. Move p50 22 ms (max 29, 42 events over 20 ms); down 22-23 ms; up p50 71 ms, max 148 ms.
+  - [KÖVETKEZTETÉS] Every finger move costs Slint about 22 ms (pointer handling on the whole item tree), and the loop dispatches every move in the batch one after the other. Ten moves therefore hold the screen for about 250 ms. The up event (click, page change) costs 70-150 ms on its own.
+  - [NYITOTT] Fix candidates: dispatch only the last move of a batch (the moves in between change nothing visible); then find what makes Slint's pointer handling and the click cost so much on the 120 (whether it is the same on the 86 has not been measured).
+- Move coalescing, UI bundle v4 (SHA-256 `3b55a96cc3df112cc66a8e2521425de3cda139780aa4a7b28302fcf0e9b2388c`, on the panel 2026-11-27) [KÓD]: `coalesce_moves` in `app/src/platform.rs` dispatches only the last of consecutive moves of one touch read.
+  - Comparison while tapping and dragging, about 30 s each [MÉRT]:
+
+    | | v3 | v4 |
+    |---|---|---|
+    | Touch events dispatched per slow loop | 6.4 | 1.2 |
+    | Slow loops | 47 | 37 |
+    | Slow loop average | 181 ms | 119 ms |
+    | Slow loop maximum | 435 ms | 266 ms |
+    | Share of the touch dispatch in slow loops | 81 % | 61 % |
+
+    Per event, Slint still takes 22-24 ms for a move or a down and p50 75 ms (max 126 ms) for an up. Once a loop of 266 ms came from drawing (draw 221 ms, jobs 41 ms), not from input.
+  - [NYITOTT] The cost of the up (click, page change) in Slint; the single draws of about 220 ms (a first frame of a page?).
+- CPU governor test 2026-11-27 (v4 bundle). The governor was set to `performance` (fixed 1296 MHz) until the test ended, then set back to `schedutil` [MÉRT]:
+  - Under schedutil the CPU had spent most of its time since boot at the two lowest steps: 600 MHz about 36 %, 816 MHz about 42 %, 1296 MHz about 19 %.
+  - Results, v4 under schedutil compared with performance:
+
+    | | schedutil | performance |
+    |---|---|---|
+    | Move, p50 | 24 ms | 23 ms |
+    | Down, p50 | 22 ms | 22 ms |
+    | Up, p50 | 75 ms | 65 ms |
+    | Up, max | 126 ms | 132 ms |
+    | Slow loop average | 119 ms | 109 ms |
+    | Slow loop maximum | 266 ms | 213 ms |
+    | Home page idle render, p50 | 19.3 ms | 14.5 ms |
+
+  - Temperature 40.7 °C at the start, 43.2 °C at the end.
+  - [KÖVETKEZTETÉS] schedutil already runs at full speed while touching: the governor gains about 10 % and is not the lever. The per-event cost is Slint's work at full clock.
+  - The kernel has `CONFIG_PERF_EVENTS`/`HW_PERF_EVENTS` and the A35 PMU (`armv8_cortex_a35`), with perf_event_paranoid 2 (root is not limited); there is no `perf` binary on the panel.
+- perf on the panel 2026-11-27 [MÉRT]:
+  - Build: `perf` from the kernel tree (7.3.1, `tools/perf`), built in the native arm64 `panelos-kbuild` container. The panel copy is static and without libelf: `NO_LIBELF=1` plus the other `NO_*` options, `LDFLAGS=-static`, about 20 s. It is in `build/perf120/perf-panel` (SHA-256 `bfc1a996c3e0929deab4a87acef441224ebf099d67815ac5b25d8724293dae37`). A second, dynamic copy with libelf reads the profile in the container (`perf-host`, SHA-256 `d7df0c95337601d2468cd44e06a3882a56066dd7360f6f373c46ef34b3d5b2b2`).
+  - On the panel it runs from `/tmp/perf` (tmpfs, gone after a reboot). `perf stat` counts cycles and instructions.
+  - Recording: `perf record -F 499 -g -p <app>` for 120 s, 39 124 samples. The first 55 s were idle, then from about 57 s tapping and swiping.
+  - Main thread: idle about 20 % of a core; while swiping 85-91 %. The wake-word thread (tflite) takes about 12 % of all samples.
+  - Main thread while swiping, by library: the app binary (Slint and Skia are linked in) 75 %, kernel 9.8 %, libgallium 7.6 %, libc 7.1 %. When idle: app 60 %, kernel 18 %, libgallium 12 %, libc 10 %.
+  - [KÖVETKEZTETÉS] The swipe cost is CPU work inside the app binary itself, not the GPU driver and not the kernel.
+  - [NYITOTT] Which functions: the release binary is stripped (`strip = true` in `[profile.release]`), so perf sees only addresses. A build with symbols is needed (`CARGO_PROFILE_RELEASE_STRIP=false`).
+- Profile with symbols, 2026-11-27 [MÉRT]:
+  - Build: `CARGO_PROFILE_RELEASE_STRIP=false`, offline (`docker run --network none`, `CARGO_NET_OFFLINE=true`).
+    - A rebuild of every crate would make skia-bindings fetch its prebuilt binaries from GitHub again. So a local archive is made from the ones already fetched: `/root/nspanel/skia-cache/skia-binaries-<key>.tar.gz` on the `panelos-br` volume, with a `skia-binaries/` top directory. The build is pointed at it with `SKIA_BINARIES_URL=file:///root/nspanel/skia-cache/skia-binaries-{key}.tar.gz`.
+    - 26 min 43 s. Binary 152 MB with `.symtab`. Bundle `panelos-ui-sym.squashfs` 101 MB, SHA-256 `95d9d4a9c6a8ad1d88153bdfac8eadabaa5297cfc14e58552b4e3809703ffb9f`.
+    - On the panel only for the recording; v4 is back (`3b55a96c…`).
+  - Recording: 150 s, 56 376 samples. Swiping and tapping from 10 s to 120 s, with the main thread at 78-89 % of a core.
+  - Reading the profile: with `perf-host report --symfs` (the binary at `symfs/opt/panelos-ui/bin/nspanel-app`). The Rust code has no frame pointers, so the call chains are not usable; only self time.
+  - Main thread while swiping, self time:
+    - by library: app binary 71 % (spread over about 3 400 functions), kernel 8 %, libgallium 6 %, libc 6 %;
+    - within the app, the generated UI code (`slint_generatedAppWindow::Inner*`) 32 %;
+    - mostly repeaters and conditionals checked or made again: `Repeater::ensure_updated`, `ensure_instantiated` and dropping `Vec<VRc<ItemTree>>` (together about 15 %);
+    - atomic reference counts (`__aarch64_ldadd4_acq_rel`, the VRc counts) 10 %;
+    - Slint properties and bindings 10 %;
+    - Skia 7.6 %;
+    - layout 1.3 %, input handling itself 0.4 %.
+  - `ensure_instantiated` ran in components of many pages, the off-screen ones among them: `PhotoSky`, `HomeGrid`, `MusicMenu`, `TimersPage`, the alarm and watch settings.
+  - [KÖVETKEZTETÉS] Slint visits the whole item tree of all pages on a touch and on a frame, and checks every `if`/`for` repeater in it. The cost grows with the number of pages and elements, not with what changes. On the 120 one core does this in about 20 ms per event.
+  - [NYITOTT] Whether the off-screen pages are entered at all (home-slot has `clip: true`, but no `visible:` from `on-view`). Fix candidates: `visible: self.on-view` on the page slots; or pages not made at all while far away. Call chains would need frame pointers (`-C force-frame-pointers=yes`, a full rebuild).

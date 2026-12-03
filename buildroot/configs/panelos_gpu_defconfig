@@ -1,0 +1,24 @@
+# GPU bundle: only the GPU libraries of the web bundle (panelos_web_defconfig)
+# for the panel app's GPU renderer (UI bundle, GPU=1 tools/build_app.sh), no
+# browser: Mesa (Panfrost for the Mali-G31 of the PX30), EGL, GLES and GBM.
+# Mounted like the web bundle (S50panelos-web, /opt/panelos-web); without
+# WPE WebKit the app shows its native dashboard (web::available() is false).
+# Mesa 26.1 builds its Panfrost driver only with LLVM (precompiled CL kernels),
+# so the first build still takes hours.
+BR2_aarch64=y
+BR2_cortex_a35=y
+BR2_TOOLCHAIN_EXTERNAL=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN_AARCH64_GLIBC_STABLE=y
+BR2_JLEVEL=5
+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_NSPANEL_PATH)/patches"
+BR2_TARGET_GENERIC_HOSTNAME="panelos-gpu"
+BR2_INIT_NONE=y
+BR2_PACKAGE_MESA3D=y
+BR2_PACKAGE_MESA3D_LLVM=y
+BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_PANFROST=y
+BR2_PACKAGE_MESA3D_OPENGL_EGL=y
+BR2_PACKAGE_MESA3D_OPENGL_ES=y
+BR2_PACKAGE_MESA3D_GBM=y
+BR2_TARGET_ROOTFS_SQUASHFS=y
+BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
