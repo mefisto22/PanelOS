@@ -764,6 +764,17 @@ pub trait LayerRenderer<'cache>: ItemRenderer {
     ) -> Self::Image;
 }
 
+// PanelOS: how many cached layers were drawn and how many of them had to be rendered again
+// (development, NSPANEL_FRAME_STATS: the app's frame lines show them).
+static LAYER_DRAWS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static LAYER_RENDERS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// PanelOS: cached layers drawn and rendered again since the start (wrapping counters).
+pub fn layer_counters() -> (u32, u32) {
+    use core::sync::atomic::Ordering::Relaxed;
+    (LAYER_DRAWS.load(Relaxed), LAYER_RENDERS.load(Relaxed))
+}
+
 /// Render the children of a [`Layer`] item through the given [`LayerRenderer`] backend.
 #[cfg(feature = "std")]
 pub fn render_layer<'cache, R>(
@@ -784,7 +795,10 @@ where
             .unwrap_or_default()
     };
 
+    // PanelOS: counted (see `layer_counters`)
+    LAYER_DRAWS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     cache.get_or_update_cache_entry(item_rc, || {
+        LAYER_RENDERS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         // Don't track dependencies of the bounding rect here: the actual
         // rendering below will track them as it walks the children.
         let bounding_rect = crate::properties::evaluate_no_tracking(|| compute_bounds(renderer));

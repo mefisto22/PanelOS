@@ -3,9 +3,12 @@
 //! BTN_TOUCH) is the pointer; the multitouch slots (ABS_MT_*) only tell when a
 //! second finger is down, which turns the touch into a two-finger gesture.
 
+use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::os::fd::RawFd;
+use std::os::unix::fs::FileExt;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const EV_SYN: u16 = 0x00;
 const EV_KEY: u16 = 0x01;
@@ -124,6 +127,20 @@ pub struct Touch {
     /// Events were dropped: skip to the next SYN_REPORT, then take the touch state again from the device.
     dropping: bool,
     frames: Frames,
+    /// When the kernel stamped the first report that gave events since the last `take_report_time`.
+    report_time: Option<Instant>,
+}
+
+/// When the kernel stamped an event, as an `Instant`: the age of its stamp (CLOCK_REALTIME, the evdev default)
+/// taken from `now` (an `Instant` and the wall clock read together). None for a stamp in the future or over 10 s
+/// old (the wall clock was set meanwhile).
+fn stamp_instant(t: &libc::timeval, now: (Instant, SystemTime)) -> Option<Instant> {
+    let stamp = UNIX_EPOCH + Duration::new(t.tv_sec.max(0) as u64, (t.tv_usec.clamp(0, 999_999) as u32) * 1000);
+    let age = now.1.duration_since(stamp).ok()?;
+    if age > Duration::from_secs(10) {
+        return None;
+    }
+    now.0.checked_sub(age)
 }
 
 /// The contacts down in slot order. With no finger on the glass (BTN_TOUCH 0) every slot is empty, whatever a lost
@@ -172,6 +189,7 @@ impl Touch {
                 mt_moved: false,
                 dropping: false,
                 frames: Frames::default(),
+                report_time: None,
             });
         }
         Err(io::Error::new(io::ErrorKind::NotFound, "no touchscreen input device"))
@@ -179,6 +197,12 @@ impl Touch {
 
     pub fn fd(&self) -> RawFd {
         self.fd
+    }
+
+    /// When the kernel stamped the oldest report behind the events read since the last call (development: the
+    /// touch-to-screen times of `NSPANEL_FRAME_STATS`).
+    pub fn take_report_time(&mut self) -> Option<Instant> {
+        self.report_time.take()
     }
 
     /// Whether a finger is on the glass now, asked from the device (EVIOCGKEY); None if the ioctl fails.
@@ -210,6 +234,7 @@ impl Touch {
         let mut out = Vec::new();
         let size = std::mem::size_of::<InputEvent>();
         let mut buf = vec![0u8; size * 64];
+        let now = (Instant::now(), SystemTime::now());
         loop {
             // SAFETY: reading into a byte buffer of the given length.
             let n = unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
@@ -266,7 +291,11 @@ impl Touch {
                     }
                     (EV_SYN, SYN_REPORT) => {
                         let contacts = live_contacts(&mut self.slots, self.down);
+                        let before = out.len();
                         out.extend(self.frames.report(self.down, self.x as f32, self.y as f32, self.moved, &contacts, self.mt_moved));
+                        if out.len() > before && self.report_time.is_none() {
+                            self.report_time = stamp_instant(&ev.time, now);
+                        }
                         self.moved = false;
                         self.mt_moved = false;
                     }
@@ -278,9 +307,138 @@ impl Touch {
     }
 }
 
+/// Touch boost: from a touch until `NSPANEL_TOUCH_BOOST_MS` (default 1000; 0: off) after the last one, every
+/// CPU frequency policy's lowest clock (`scaling_min_freq`) is its highest (`cpuinfo_max_freq`). schedutil
+/// starts a touch at the idle 600 MHz of the NSPanel Pro 120 and needs a few frames to climb, which is where a
+/// tap or the start of a swipe was slowest; the performance governor made touches feel quicker but holds the
+/// highest clock all the time. The writes run on their own thread (a clock change can wait for the PMIC).
+/// At start the lowest clock is set back: to `cpuinfo_min_freq` if it was left at the highest (an app that ended
+/// while boosting), else kept as it is.
+const BOOST_HOLD_MS: u64 = 1000;
+
+struct Boost {
+    tx: std::sync::mpsc::Sender<bool>,
+    hold: Duration,
+    on: bool,
+    last: Instant,
+    /// Boosts started since the last `boost_summary`.
+    count: u32,
+}
+
+thread_local! {
+    /// None: not set up yet; Some(None): off (switched off, or no writable cpufreq policy).
+    static BOOST: RefCell<Option<Option<Boost>>> = const { RefCell::new(None) };
+}
+
+fn boost_setup() -> Option<Boost> {
+    let hold_ms = std::env::var("NSPANEL_TOUCH_BOOST_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(BOOST_HOLD_MS);
+    let mut policies = Vec::new();
+    for entry in fs::read_dir("/sys/devices/system/cpu/cpufreq").ok()?.filter_map(Result::ok) {
+        if !entry.file_name().to_string_lossy().starts_with("policy") {
+            continue;
+        }
+        let dir = entry.path();
+        let read = |f: &str| fs::read_to_string(dir.join(f)).ok().map(|s| s.trim().to_string());
+        let (Some(lo), Some(hi), Some(cur)) = (read("cpuinfo_min_freq"), read("cpuinfo_max_freq"), read("scaling_min_freq")) else {
+            continue;
+        };
+        let Ok(file) = fs::OpenOptions::new().write(true).open(dir.join("scaling_min_freq")) else {
+            continue;
+        };
+        let rest = if cur == hi && hi != lo { lo } else { cur };
+        if let Err(e) = file.write_at(rest.as_bytes(), 0) {
+            eprintln!("nspanel-app: touch boost: {}: {e}", dir.display());
+            continue;
+        }
+        policies.push((file, rest, hi));
+    }
+    if policies.is_empty() {
+        eprintln!("nspanel-app: touch boost: no writable cpufreq policy, off");
+        return None;
+    }
+    if hold_ms == 0 {
+        eprintln!("nspanel-app: touch boost off (NSPANEL_TOUCH_BOOST_MS=0)");
+        return None;
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<bool>();
+    std::thread::Builder::new()
+        .name("touch-boost".into())
+        .spawn(move || {
+            for on in rx {
+                for (file, rest, hi) in &policies {
+                    if let Err(e) = file.write_at(if on { hi } else { rest }.as_bytes(), 0) {
+                        eprintln!("nspanel-app: touch boost: {e}");
+                    }
+                }
+            }
+        })
+        .ok()?;
+    eprintln!("nspanel-app: touch boost: highest CPU clock for {hold_ms} ms after a touch");
+    Some(Boost { tx, hold: Duration::from_millis(hold_ms), on: false, last: Instant::now(), count: 0 })
+}
+
+fn with_boost<R>(f: impl FnOnce(&mut Boost) -> R) -> Option<R> {
+    BOOST.with(|b| b.borrow_mut().get_or_insert_with(boost_setup).as_mut().map(f))
+}
+
+/// A touch: the CPU goes to its highest clock (if it is not there already) and stays there for the hold time.
+pub fn boost_touch() {
+    with_boost(|b| {
+        b.last = Instant::now();
+        if !b.on {
+            b.on = true;
+            b.count += 1;
+            let _ = b.tx.send(true);
+        }
+    });
+}
+
+/// Called every turn of the event loop (the first call sets the boost up): ends a boost whose hold time is over.
+/// Returns the milliseconds until the running boost ends (the loop wakes up for it).
+pub fn boost_tick() -> Option<i32> {
+    with_boost(|b| {
+        if !b.on {
+            return None;
+        }
+        let left = b.hold.saturating_sub(b.last.elapsed());
+        if left.is_zero() {
+            b.on = false;
+            let _ = b.tx.send(false);
+            None
+        } else {
+            Some(left.as_millis().min(i32::MAX as u128 - 1) as i32 + 1)
+        }
+    })
+    .flatten()
+}
+
+/// Development (the touch-to-screen line): the boost's setting and how often it started since the last call.
+pub fn boost_summary() -> String {
+    BOOST.with(|b| match b.borrow_mut().as_mut() {
+        Some(Some(b)) => format!("cpu boost {} ms, started {}x", b.hold.as_millis(), std::mem::take(&mut b.count)),
+        _ => "cpu boost off".to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kernel_stamps_become_instants() {
+        let now = (Instant::now(), SystemTime::now());
+        let wall = now.1.duration_since(UNIX_EPOCH).unwrap() - Duration::from_millis(30);
+        let tv = libc::timeval { tv_sec: wall.as_secs() as _, tv_usec: wall.subsec_micros() as _ };
+        let at = stamp_instant(&tv, now).unwrap();
+        let age = now.0.duration_since(at).as_secs_f32() * 1000.0;
+        assert!((age - 30.0).abs() < 0.01, "{age}");
+        let future = now.1.duration_since(UNIX_EPOCH).unwrap() + Duration::from_secs(1);
+        assert!(stamp_instant(&libc::timeval { tv_sec: future.as_secs() as _, tv_usec: 0 }, now).is_none());
+        assert!(stamp_instant(&libc::timeval { tv_sec: 1, tv_usec: 0 }, now).is_none());
+    }
 
     #[test]
     fn one_finger_is_the_pointer() {

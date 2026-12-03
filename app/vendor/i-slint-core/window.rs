@@ -792,6 +792,11 @@ impl WindowInner {
     /// properties that trigger change handlers, and change handlers may
     /// make new conditionals/repeaters dirty.
     pub fn ensure_tree_instantiated(&self) {
+        // PanelOS: timed for the slow-loop log while NSPANEL_FRAME_STATS is on (`model::instantiation_time_us`)
+        crate::model::timed_instantiation_walk(|| self.ensure_tree_instantiated_untimed());
+    }
+
+    fn ensure_tree_instantiated_untimed(&self) {
         // Instantiation runs first so that ListView's ensure_updated_listview
         // sees the model property before any change handler can reset it.
         for _ in 0..10 {

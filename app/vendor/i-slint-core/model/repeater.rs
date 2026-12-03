@@ -49,6 +49,44 @@ pub fn instantiation_counters() -> (u32, u32) {
     )
 }
 
+// PanelOS: the time spent in the instantiation walk (development, NSPANEL_FRAME_STATS). Only the
+// outermost `ensure_tree_instantiated` is timed, so a nested one is not counted twice.
+static WALK_TIMING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static WALK_US: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static WALK_DEPTH: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// PanelOS: time the instantiation walk from now on (or stop timing it).
+pub fn set_instantiation_timing(on: bool) {
+    WALK_TIMING.store(on, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// PanelOS: microseconds spent in the instantiation walk while timing was on, since the start
+/// (wraps; take differences with `wrapping_sub`).
+pub fn instantiation_time_us() -> u32 {
+    WALK_US.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// PanelOS: run the instantiation walk `walk`, timed while timing is on.
+pub(crate) fn timed_instantiation_walk(walk: impl FnOnce()) {
+    use core::sync::atomic::Ordering::Relaxed;
+    #[cfg(feature = "std")]
+    if WALK_TIMING.load(Relaxed) && WALK_DEPTH.fetch_add(1, Relaxed) == 0 {
+        let start = std::time::Instant::now();
+        walk();
+        WALK_US.fetch_add(start.elapsed().as_micros() as u32, Relaxed);
+        WALK_DEPTH.store(0, Relaxed);
+        return;
+    }
+    #[cfg(feature = "std")]
+    if WALK_TIMING.load(Relaxed) {
+        // nested inside a timed walk (the counter was raised above): the outer one counts it
+        walk();
+        WALK_DEPTH.fetch_sub(1, Relaxed);
+        return;
+    }
+    walk();
+}
+
 /// PanelOS: run `walk` (which returns whether instances were created or removed) under `tracker`,
 /// or skip it when `tracker` is clean, the last walk settled and `force` is not set.
 pub(crate) fn walk_subtree(

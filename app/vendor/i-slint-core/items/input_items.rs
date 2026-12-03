@@ -834,6 +834,18 @@ impl ItemConsts for FocusScope {
     > = FocusScope::FIELD_OFFSETS.cached_rendering_data().as_unpinned_projection();
 }
 
+// PanelOS: a SwipeGestureHandler hands a press on to its children only after this delay (unpatched:
+// FORWARD_DELAY, 100 ms), to see first whether it becomes a swipe. On the NSPanel Pro 120 the home pager wraps
+// every page, so every tap showed its pressed look 100 ms late. 0 hands the press on at once (the handler still
+// takes the pointer away from the child once the swipe is recognised).
+static SWIPE_PRESS_DELAY_MS: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(super::flickable::FORWARD_DELAY.as_millis() as u64);
+
+/// PanelOS: the delay before a `SwipeGestureHandler` hands a press on to its children (see above).
+pub fn set_swipe_press_delay_ms(ms: u64) {
+    SWIPE_PRESS_DELAY_MS.store(ms, core::sync::atomic::Ordering::Relaxed);
+}
+
 #[repr(C)]
 #[derive(FieldOffsets, Default, SlintElement)]
 #[pin]
@@ -895,9 +907,11 @@ impl Item for SwipeGestureHandler {
                     .apply_pin(self)
                     .set(crate::lengths::logical_position_to_api(*position));
                 self.pressed.set(true);
-                InputEventFilterResult::DelayForwarding(
-                    super::flickable::FORWARD_DELAY.as_millis() as _
-                )
+                // PanelOS: the delay is set by the app (see SWIPE_PRESS_DELAY_MS)
+                match SWIPE_PRESS_DELAY_MS.load(core::sync::atomic::Ordering::Relaxed) {
+                    0 => InputEventFilterResult::ForwardAndInterceptGrab,
+                    ms => InputEventFilterResult::DelayForwarding(ms),
+                }
             }
             MouseEvent::Exit => {
                 self.cancel_impl();

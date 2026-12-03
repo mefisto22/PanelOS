@@ -85,6 +85,8 @@ slint::include_modules!();
 
 /// Budapest time as a POSIX TZ rule (works without zoneinfo files).
 const DEFAULT_TZ: &str = "CET-1CEST,M3.5.0,M10.5.0/3";
+/// The delay before a press reaches the buttons under the home pager (ms; unpatched Slint: 100). See main().
+const SWIPE_PRESS_DELAY_MS: u64 = 40;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Pull to refresh: a pull counts after this many px down, and reloads the
 /// page after this many more.
@@ -1220,23 +1222,44 @@ fn refresh_clocks(ui: &AppWindow, s: &UiState) {
 
 /// Development (NSPANEL_FRAME_STATS): a part of the UI thread's work over 30 ms is logged when it ends,
 /// to find what holds the UI thread when a page changes.
+/// Every part's time is also added to `APP_PART_US` (only the outermost of nested parts), so the slow-touch
+/// line can tell the app's own callbacks from Slint's work.
 struct SlowPart(&'static str, Instant);
+
+/// Development (NSPANEL_FRAME_STATS): microseconds spent in the app's callbacks timed by `SlowPart` since the
+/// start (wraps; take differences with `wrapping_sub`).
+pub static APP_PART_US: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+thread_local! {
+    static SLOW_PART_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 
 impl SlowPart {
     fn new(name: &'static str) -> Self {
+        SLOW_PART_DEPTH.with(|d| d.set(d.get() + 1));
         SlowPart(name, Instant::now())
     }
 }
 
 impl Drop for SlowPart {
     fn drop(&mut self) {
+        let outermost = SLOW_PART_DEPTH.with(|d| {
+            d.set(d.get().saturating_sub(1));
+            d.get() == 0
+        });
         #[cfg(feature = "gpu")]
         if gpu::FRAME_STATS.load(Ordering::Relaxed) {
-            let ms = self.1.elapsed().as_secs_f32() * 1000.0;
+            let elapsed = self.1.elapsed();
+            if outermost {
+                APP_PART_US.fetch_add(elapsed.as_micros() as u32, Ordering::Relaxed);
+            }
+            let ms = elapsed.as_secs_f32() * 1000.0;
             if ms > 30.0 {
                 eprintln!("nspanel-app: slow {}: {ms:.0} ms", self.0);
             }
         }
+        #[cfg(not(feature = "gpu"))]
+        let _ = outermost;
     }
 }
 
@@ -4066,6 +4089,7 @@ fn apply_time_format(ui: &AppWindow) {
 
 /// Taps, holds and drags from the pages and layers (`act(what, value)`).
 fn handle_act(ui: &AppWindow, what: &str, value: &str) {
+    let _slow = SlowPart::new("act");
     platform::note_activity();
     stir(ui);
     match what {
@@ -4298,6 +4322,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Development: NSPANEL_SLINT_FULLWALK=1 makes Slint walk every `if`/`for` subtree before each frame and
     // pointer event, as unpatched Slint 1.18.1 does (the patched i-slint-core skips the unchanged ones).
     i_slint_core::model::set_full_instantiation_walk(std::env::var_os("NSPANEL_SLINT_FULLWALK").is_some());
+    // Development: NSPANEL_SLINT_EXIT_FULLWALK=1 sends the pointer's Exit (after every release) through the
+    // whole item tree, as unpatched Slint 1.18.1 does (the patched i-slint-core sends it along the last path).
+    i_slint_core::input::set_full_exit_walk(std::env::var_os("NSPANEL_SLINT_EXIT_FULLWALK").is_some());
+    // A press reaches a page's buttons SWIPE_PRESS_DELAY_MS after the finger lands (the home pager first waits to
+    // see whether it becomes a swipe; unpatched Slint: 100 ms). Development: NSPANEL_SWIPE_PRESS_DELAY_MS sets it
+    // (0: at once; 100: as unpatched).
+    i_slint_core::items::set_swipe_press_delay_ms(
+        std::env::var("NSPANEL_SWIPE_PRESS_DELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(SWIPE_PRESS_DELAY_MS),
+    );
     if std::env::var_os("TZ").is_none() {
         std::env::set_var("TZ", DEFAULT_TZ);
     }
@@ -4703,6 +4736,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+
     // UI callbacks
     home_edit::init(&ui);
     let weak = ui.as_weak();
@@ -4717,6 +4751,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             handle_act(&ui, what.as_str(), value.as_str());
         }
     });
+    // Development (NSPANEL_FRAME_STATS): when a home page comes on screen, to match it with slow frames.
+    #[cfg(feature = "gpu")]
+    ui.on_page_shown(|page, shown| gpu::note_page_shown(page, shown));
     let weak = ui.as_weak();
     ui.on_page_changed(move |now| {
         let _slow = SlowPart::new("page_changed");

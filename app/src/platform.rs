@@ -191,6 +191,14 @@ struct LoopTimes {
     dev: f32,
     // `if`/`for` subtrees the instantiation walk went into and skipped (the patched i-slint-core, see vendor/README.md)
     walks: (u32, u32),
+    // microseconds counters at the start of the turn: Slint's instantiation walk, the app's timed callbacks
+    walk_us: u32,
+    app_us: u32,
+}
+
+/// Development (NSPANEL_FRAME_STATS): milliseconds between two readings of a wrapping microseconds counter.
+fn us_ms(now: u32, before: u32) -> f32 {
+    now.wrapping_sub(before) as f32 / 1000.0
 }
 
 #[cfg(feature = "gpu")]
@@ -449,6 +457,7 @@ impl PanelPlatform {
     }
 
     fn dispatch_touch(&self, event: TouchEvent) {
+        crate::touch::boost_touch();
         note_activity();
         LAST_TOUCH_MS.store(now_ms(), Ordering::Relaxed);
         let stats = loop_stats_on();
@@ -480,12 +489,26 @@ impl PanelPlatform {
                 return;
             }
         };
+        // development: the parts of Slint's time (the event itself, the exit after a release; of all of it, the
+        // instantiation walk and the app's callbacks timed by SlowPart)
+        let (walk0, app0) = if stats {
+            (i_slint_core::model::instantiation_time_us(), crate::APP_PART_US.load(Ordering::Relaxed))
+        } else {
+            (0, 0)
+        };
+        let mut event_ms = 0.0f32;
         self.window.dispatch_event(window_event);
         if let TouchEvent::Up(..) = event {
+            if stats {
+                event_ms = lap(&mut t);
+            }
             self.window.dispatch_event(WindowEvent::PointerExited);
         }
+        let (mut walk_ms, mut app_ms) = (0.0f32, 0.0f32);
         if stats {
-            slint_ms = lap(&mut t);
+            slint_ms = event_ms + lap(&mut t);
+            walk_ms = us_ms(i_slint_core::model::instantiation_time_us(), walk0);
+            app_ms = us_ms(crate::APP_PART_US.load(Ordering::Relaxed), app0);
         }
         let pressed = matches!(event, TouchEvent::Down(..) | TouchEvent::Move(..));
         PRESS.with(|p| p.borrow().as_ref().map(|f| f(pressed)));
@@ -497,7 +520,15 @@ impl PanelPlatform {
                     TouchEvent::Move(..) => "move",
                     _ => "up",
                 };
-                eprintln!("nspanel-app: slow touch {kind}: home_edit {edit_ms:.0} + slint {slint_ms:.0} + press {press_ms:.0} ms");
+                let split = if let TouchEvent::Up(..) = event {
+                    format!("released {event_ms:.1}, exited {:.1}; ", slint_ms - event_ms)
+                } else {
+                    String::new()
+                };
+                eprintln!(
+                    "nspanel-app: slow touch {kind}: home_edit {edit_ms:.0} + slint {slint_ms:.0} + press {press_ms:.0} ms \
+                     (slint: {split}instantiation walk {walk_ms:.1}, app callbacks {app_ms:.1})"
+                );
             }
         }
     }
@@ -747,8 +778,12 @@ impl Platform for PanelPlatform {
         loop {
             let stats = loop_stats_on();
             let mut times = LoopTimes::default();
+            // the instantiation walk is timed only while the stats are on (a clock reading per walk otherwise)
+            i_slint_core::model::set_instantiation_timing(stats);
             if stats {
                 times.walks = i_slint_core::model::instantiation_counters();
+                times.walk_us = i_slint_core::model::instantiation_time_us();
+                times.app_us = crate::APP_PART_US.load(Ordering::Relaxed);
             }
             let mut t = Instant::now();
             self.wakeup.drain();
@@ -816,6 +851,10 @@ impl Platform for PanelPlatform {
                 let wait = (t.saturating_sub(crate::webstats::now_us()) / 1000) as i32;
                 timeout_ms = if timeout_ms < 0 { wait } else { timeout_ms.min(wait) };
             }
+            // the touch boost ends when its hold time is over (the first call sets it up)
+            if let Some(wait) = crate::touch::boost_tick() {
+                timeout_ms = if timeout_ms < 0 { wait } else { timeout_ms.min(wait) };
+            }
             // No touch device (gone when its driver was bound again): look for it every few seconds.
             if self.touch.borrow().is_none() {
                 if now_ms() >= self.touch_retry.get() {
@@ -868,7 +907,20 @@ impl Platform for PanelPlatform {
             }
 
             if fds[1].revents & libc::POLLIN != 0 {
-                let events = coalesce_moves(self.touch.borrow_mut().as_mut().map(|t| t.read_events()).unwrap_or_default());
+                let (events, at) = match self.touch.borrow_mut().as_mut() {
+                    Some(t) => (t.read_events(), t.take_report_time()),
+                    None => (Vec::new(), None),
+                };
+                let events = coalesce_moves(events);
+                // development: touch-to-screen times (FRAME_STATS)
+                #[cfg(feature = "gpu")]
+                if let Some(at) = at {
+                    for event in &events {
+                        crate::gpu::note_touch(event, at);
+                    }
+                }
+                #[cfg(not(feature = "gpu"))]
+                let _ = at;
                 if stats {
                     times.tread = lap(&mut t);
                     times.input += times.tread;
@@ -905,10 +957,12 @@ impl Platform for PanelPlatform {
                     eprintln!(
                         "nspanel-app: slow loop: {total:.0} ms = jobs {:.0} + timers {:.0} + draw {:.0} + input {:.0} \
                          (pre {:.0}, display {:.0}, touch read {:.0}, touch dispatch {:.0} for {} events, dev {:.0}; \
-                         if/for subtrees walked {}, skipped {})",
+                         if/for subtrees walked {}, skipped {}; instantiation walk {:.1} ms, app callbacks {:.1} ms)",
                         times.jobs, times.timers, times.draw, times.input,
                         times.pre, times.disp, times.tread, times.tdisp, times.tcount, times.dev,
-                        walks.wrapping_sub(times.walks.0), skips.wrapping_sub(times.walks.1)
+                        walks.wrapping_sub(times.walks.0), skips.wrapping_sub(times.walks.1),
+                        us_ms(i_slint_core::model::instantiation_time_us(), times.walk_us),
+                        us_ms(crate::APP_PART_US.load(Ordering::Relaxed), times.app_us)
                     );
                 }
             }

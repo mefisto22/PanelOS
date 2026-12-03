@@ -1697,6 +1697,38 @@ pub struct MouseInputResult {
     pub accepted: bool,
 }
 
+// PanelOS: the switch back to Slint 1.18.1's Exit dispatch through the whole tree.
+static FULL_EXIT_WALK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// PanelOS: send an Exit through the whole item tree, as Slint 1.18.1 does (to compare, and as
+/// a way back), instead of only through the items the last event reached.
+pub fn set_full_exit_walk(on: bool) {
+    FULL_EXIT_WALK.store(on, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// PanelOS: the items an Exit (an event without a position) is sent through: those of the last
+/// event's path (root first, each item's parent before it), the items waiting for a delayed
+/// Exit and the observers. `None` for other events, which go through the whole tree as before.
+///
+/// Without a position no clipping item cuts a subtree off, and an item that is not clipping
+/// only forwards the event to its children without seeing it, so outside that path an Exit
+/// reached only the `input_event_filter_before_children` of `Clip` (forwards, no effect) and
+/// of `Flickable` (clears a press it holds; a Flickable holding a press is on the path). The
+/// items the last event reached still get the same calls, and `send_exit_events` sends Exit
+/// to all of them afterwards as before.
+fn exit_path(mouse_event: &MouseEvent, state: &MouseInputState) -> Option<Vec<ItemWeak>> {
+    if mouse_event.position().is_some()
+        || !matches!(mouse_event, MouseEvent::Exit)
+        || FULL_EXIT_WALK.load(core::sync::atomic::Ordering::Relaxed)
+    {
+        return None;
+    }
+    let mut path: Vec<ItemWeak> = state.item_stack.iter().map(|(w, _)| w.clone()).collect();
+    path.extend(state.delayed_exit_items.iter().cloned());
+    path.extend(state.observers.iter().cloned());
+    Some(path)
+}
+
 /// Process the `mouse_event` on the `component`. The `mouse_input_state` is the previous
 /// dispatch state (grab stack, cursor, in-flight drag); the returned [`MouseInputResult`]
 /// carries the state that replaces it and whether the event was consumed.
@@ -1713,14 +1745,24 @@ pub fn process_mouse_input(
         cursor: mouse_input_state.cursor.clone(),
         ..Default::default()
     };
-    let r = send_mouse_event_to_item(
-        mouse_event,
-        root.clone(),
-        window_adapter,
-        &mut result,
-        mouse_input_state.top_item().as_ref(),
-        false,
-    );
+    // PanelOS: an event without a position (Exit) is cut off by no clipping item, so it
+    // went into the whole tree, hidden pages included, computing every item's geometry
+    // (bindings, text sizes) to no effect. It now goes only into the items the last event
+    // reached (see `exit_path`).
+    let path = exit_path(mouse_event, &mouse_input_state);
+    let r = if path.as_ref().is_none_or(|p| p.contains(&root.downgrade())) {
+        send_mouse_event_to_item(
+            mouse_event,
+            root.clone(),
+            window_adapter,
+            &mut result,
+            mouse_input_state.top_item().as_ref(),
+            false,
+            path.as_deref(),
+        )
+    } else {
+        VisitChildrenResult::CONTINUE
+    };
     let accepted = r.has_aborted();
     if matches!(mouse_event, MouseEvent::DragMove { .. }) {
         // Remember the accepting DropArea (or forget if none did) so the subsequent
@@ -1785,6 +1827,7 @@ pub(crate) fn process_delayed_event(
                 &mut mouse_input_state,
                 Some(last_top_item),
                 true,
+                None,
             )
         };
     vtable::new_vref!(let mut actual_visitor : VRefMut<crate::item_tree::ItemVisitorVTable> for crate::item_tree::ItemVisitor = &mut actual_visitor);
@@ -1803,6 +1846,7 @@ fn send_mouse_event_to_item(
     result: &mut MouseInputState,
     last_top_item: Option<&ItemRc>,
     ignore_delays: bool,
+    path: Option<&[ItemWeak]>,
 ) -> VisitChildrenResult {
     let item = item_rc.borrow();
     let geom = item_rc.geometry();
@@ -1864,13 +1908,19 @@ fn send_mouse_event_to_item(
     if forward_to_children {
         let mut actual_visitor =
             |component: &ItemTreeRc, index: u32, _: Pin<ItemRef>| -> VisitChildrenResult {
+                let child = ItemRc::new(component.clone(), index);
+                // PanelOS: an Exit goes only into the items of the last event's path
+                if path.is_some_and(|p| !p.contains(&child.downgrade())) {
+                    return VisitChildrenResult::CONTINUE;
+                }
                 send_mouse_event_to_item(
                     &event_for_children,
-                    ItemRc::new(component.clone(), index),
+                    child,
                     window_adapter,
                     result,
                     last_top_item,
                     ignore_delays,
+                    path,
                 )
             };
         vtable::new_vref!(let mut actual_visitor : VRefMut<crate::item_tree::ItemVisitorVTable> for crate::item_tree::ItemVisitor = &mut actual_visitor);

@@ -26,6 +26,9 @@ mod repeater;
 pub use repeater::{Conditional, ListViewProperties, RepeatedItemTree, Repeater, RepeaterTracker};
 // PanelOS: the instantiation walk's switch and counters (see `repeater::walk_subtree`)
 pub use repeater::{instantiation_counters, set_full_instantiation_walk};
+// PanelOS: timing of the instantiation walk (development, see `repeater::timed_instantiation_walk`)
+pub(crate) use repeater::timed_instantiation_walk;
+pub use repeater::{instantiation_time_us, set_instantiation_timing};
 
 /// Error returned by the row mutation functions of [`Model`] when the modification
 /// was not applied.

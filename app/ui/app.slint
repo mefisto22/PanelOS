@@ -846,6 +846,8 @@ export component AppWindow inherits Window {
     callback act(string, string);
     // The page shown after a swipe.
     callback page-changed(int);
+    // Development (NSPANEL_FRAME_STATS): a home page came on screen (true) or went wholly off it (false).
+    callback page-shown(int, bool);
     callback touch-test-event(int, float, float);  // 0 down, 1 move, 2 up; screen coordinates
     callback web-touch(int, float, float);  // 0 down, 1 move, 2 up; screen coordinates
 
@@ -997,9 +999,11 @@ export component AppWindow inherits Window {
                 // a page's drawing stays on its page (the half cassette's reel slides past its edge)
                 clip: true;
                 // (partly) on screen: a page off screen stands still (its clocks' seconds do not run)
-                property <bool> on-view: !root.screensaver-on && (i == root.warm-page || (self.x > -root.width && self.x < root.width));
+                property <bool> shown: i == root.warm-page || (self.x > -root.width && self.x < root.width);
+                changed shown => { root.page-shown(i, self.shown); }
+                property <bool> on-view: !root.screensaver-on && self.shown;
                 // a page wholly off screen is not drawn and not walked (no hit tests, no updates of its if/for elements)
-                visible: i == root.warm-page || (self.x > -root.width && self.x < root.width);
+                visible: self.shown;
 
                 // several weather pages may each have their own background and widgets; the weather details page is such a
                 // page too, with weather widgets only

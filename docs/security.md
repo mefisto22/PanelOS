@@ -119,6 +119,7 @@ These stay on while PanelOS is in development; they make testing and debugging p
 | `/tmp/nspanel-touch-test` | touch test view (`docs/bringup.md`) | root only |
 | `NSPANEL_API_DEBUG`, `NSPANEL_AEC_DUMP` | API message log, microphone dump | root only |
 | `NSPANEL_FRAME_STATS`, `NSPANEL_NO_WEB`, `NSPANEL_NO_VOICE`, `PANELOS_GLASS` | frame times in the log; no web view; no microphones, wake words or player; the rain-on-glass GPU pass off | root only |
+| `NSPANEL_TOUCH_BOOST_MS` | how long the CPU stays at its highest clock after a touch (0: no boost); the app writes `scaling_min_freq` of the cpufreq policies | root only |
 | `NSPANEL_WEB_STATS`, `NSPANEL_DEV_DARK`, `WEBKIT_*` | web view frame timing in the log; backlight kept off; WebKit's own switches passed to the web helper | root only |
 | `/mnt/persist/panelos-web-data/console-log` | the dashboard web view writes the page's console messages to the log | dashboard details in `/var/log/messages` (RAM) |
 | debugfs, `/dev/mem`, magic SysRq, unsigned kernel modules | kernel debugging | root only |
