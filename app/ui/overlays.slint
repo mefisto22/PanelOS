@@ -1895,7 +1895,22 @@ export component OfflineScreen inherits Rectangle {
     function pick-text(list: [string], stride: int) -> string {
         list[Math.mod(floor(root.variant / stride), list.length)]
     }
-    property <float> now: (animation-tick() - Clock.base) / 1ms;
+    // The clock of the countdown (ms on the animation clock), sampled by a timer and stored only when the shown
+    // second changes: read while drawing, it asked for a frame after every frame (see MorseWrite).
+    property <float> now;
+    function sample-now() {
+        let n = (animation-tick() - Clock.base) / 1ms;
+        if root.retry-total <= 0 || ceil(max(0, root.retry-start + root.retry-total - n) / 1000) != root.seconds {
+            root.now = n;
+        }
+    }
+    init => { root.now = (animation-tick() - Clock.base) / 1ms; }
+    changed retry-start => { root.now = (animation-tick() - Clock.base) / 1ms; }
+    Timer {
+        interval: 250ms;
+        running: root.retry-total > 0;
+        triggered => { root.sample-now(); }
+    }
     property <float> left-ms: root.retry-total > 0 ? max(0, root.retry-start + root.retry-total - root.now) : 0;
     property <float> wait: root.retry-total > 0 ? root.left-ms / root.retry-total : 0;
     property <int> seconds: ceil(root.left-ms / 1000);

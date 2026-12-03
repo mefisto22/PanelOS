@@ -774,6 +774,7 @@ component MusicW inherits Rectangle {
     in property <float> halo: 1;
     in property <bool> neon;
     in property <color> glow;
+    in property <bool> live: true;         // its page is on screen: only then the position steps
     pure function two(n: int) -> string { (n < 10 ? "0" : "") + n }
     pure function mmss(t: float) -> string {
         t >= 3600 ? Math.floor(t / 3600) + ":" + root.two(Math.mod(Math.floor(t / 60), 60)) + ":" + root.two(Math.mod(Math.floor(t), 60))
@@ -781,16 +782,19 @@ component MusicW inherits Rectangle {
     }
     // the position runs on between the app's updates (about once a second), stepped by a timer whenever the shown
     // second changes: nothing here follows the animation clock, so the times stay cached layers between seconds
-    // (over the synthwave scene a time redrawn every frame cost about 10 ms a frame)
+    // (over the synthwave scene a time redrawn every frame cost about 10 ms a frame). The timer counts its own
+    // quarter seconds: reading the animation clock in it asked Slint for a whole frame every 250 ms, also while
+    // the card's page was off screen (its timers run on); it runs only while the page is on screen.
     property <float> pos-base: root.pos;
-    property <duration> pos-t;
+    property <int> pos-q;                  // quarter seconds since the last position from the app
     property <float> pos-live: root.pos;
-    changed pos => { root.pos-base = root.pos; root.pos-t = animation-tick(); root.pos-live = root.pos; }
+    changed pos => { root.pos-base = root.pos; root.pos-q = 0; root.pos-live = root.pos; }
     Timer {
         interval: 250ms;
-        running: root.m.playing && root.m.dur > 0;
+        running: root.live && root.m.playing && root.m.dur > 0;
         triggered => {
-            let p = Math.min(root.m.dur, root.pos-base + Math.min(2, (animation-tick() - root.pos-t) / 1s));
+            root.pos-q = Math.min(8, root.pos-q + 1);
+            let p = Math.min(root.m.dur, root.pos-base + root.pos-q / 4);
             if Math.floor(p) != Math.floor(root.pos-live) { root.pos-live = p; }
         }
     }
@@ -1140,7 +1144,7 @@ export component HomeWidget inherits Rectangle {
         x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px; border-radius: 16px;
         background: (root.ink.red > 128 ? #121314 : #F5F3EE).with-alpha((root.it.card - 1) / 100);
     }
-    if root.it.kind == 7: MusicW { width: root.width; height: root.height; ink: root.ink; m: root.music; pos: root.music-pos; it: root.it; halo: root.halo; neon: root.neon; glow: root.glow; }
+    if root.it.kind == 7: MusicW { width: root.width; height: root.height; ink: root.ink; m: root.music; pos: root.music-pos; it: root.it; halo: root.halo; neon: root.neon; glow: root.glow; live: root.live; }
     if root.it.kind == 0: ClockW { width: root.width; height: root.height; ink: root.ink; clock: root.clock; seconds: root.seconds; data: root.data; event: root.event; it: root.it; halo: root.halo; neon: root.neon; glow: root.glow; live: root.live; }
     if root.it.kind == 1: DateW { width: root.width; height: root.height; ink: root.ink; clock: root.clock; it: root.it; weekday-long: root.weekday-long; day-month: root.day-month;
         year: root.year; week: root.week; halo: root.halo; neon: root.neon; glow: root.glow; }

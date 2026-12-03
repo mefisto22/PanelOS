@@ -12,7 +12,15 @@ import { Clock } from "theme.slint";
 export component MorseWrite inherits Rectangle {
     in property <length> u: 16px;
     in property <bool> dark: true;
-    property <float> ms: mod((animation-tick() - Clock.base) / 1ms, 2400);
+    // The round's clock, sampled by a timer 30 times a second. Read while drawing, the animation clock asked for
+    // the next frame after every frame, past the 120's idle frame limit (30 frames a second measured on the
+    // offline screen); sampled here, the limit holds (10 a second there) and the 86 keeps 30 steps a second.
+    property <float> ms;
+    Timer {
+        interval: 33ms;
+        running: true;
+        triggered => { root.ms = mod((animation-tick() - Clock.base) / 1ms, 2400); }
+    }
     pure function ease(t: float) -> float {
         return 1 - Math.pow(1 - clamp(t, 0, 1), 3);
     }

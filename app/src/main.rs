@@ -144,6 +144,8 @@ pub fn new_window() -> Result<AppWindow, slint::PlatformError> {
     AppWindow::new()
 }
 
+/// The delay before a press reaches the buttons under the home pager (ms; unpatched Slint: 100). See main().
+const SWIPE_PRESS_DELAY_MS: u64 = 40;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Pull to refresh: a pull counts after this many px down, and reloads the
 /// page after this many more.
@@ -1329,7 +1331,51 @@ fn refresh_clocks(ui: &AppWindow, s: &UiState) {
     pages::keep_insts(&ui.get_clock_inst(), list.len());
 }
 
+/// Development (NSPANEL_FRAME_STATS): a part of the UI thread's work over 30 ms is logged when it ends,
+/// to find what holds the UI thread when a page changes.
+/// Every part's time is also added to `APP_PART_US` (only the outermost of nested parts), so the slow-touch
+/// line can tell the app's own callbacks from Slint's work.
+struct SlowPart(&'static str, Instant);
+
+/// Development (NSPANEL_FRAME_STATS): microseconds spent in the app's callbacks timed by `SlowPart` since the
+/// start (wraps; take differences with `wrapping_sub`).
+pub static APP_PART_US: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+thread_local! {
+    static SLOW_PART_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+impl SlowPart {
+    fn new(name: &'static str) -> Self {
+        SLOW_PART_DEPTH.with(|d| d.set(d.get() + 1));
+        SlowPart(name, Instant::now())
+    }
+}
+
+impl Drop for SlowPart {
+    fn drop(&mut self) {
+        let outermost = SLOW_PART_DEPTH.with(|d| {
+            d.set(d.get().saturating_sub(1));
+            d.get() == 0
+        });
+        #[cfg(feature = "gpu")]
+        if gpu::FRAME_STATS.load(Ordering::Relaxed) {
+            let elapsed = self.1.elapsed();
+            if outermost {
+                APP_PART_US.fetch_add(elapsed.as_micros() as u32, Ordering::Relaxed);
+            }
+            let ms = elapsed.as_secs_f32() * 1000.0;
+            if ms > 30.0 {
+                eprintln!("nspanel-app: slow {}: {ms:.0} ms", self.0);
+            }
+        }
+        #[cfg(not(feature = "gpu"))]
+        let _ = outermost;
+    }
+}
+
 fn refresh_pages(ui: &AppWindow) {
+    let _slow = SlowPart::new("refresh_pages");
     let art = with_state(|s| {
         let theme = first_page_option(s, "home", "theme")
             .and_then(|v| v.as_i64())
@@ -1496,6 +1542,7 @@ fn rewarm(ui: &AppWindow) {
 
 /// The page list and what the integration's configuration changes.
 fn apply_panel_config(ui: &AppWindow) {
+    let _slow = SlowPart::new("apply_panel_config");
     // Home Assistant's time zone (it comes with the settings)
     if let Some((name, rule)) = with_state(|s| timezone::apply(s.panel_config.as_ref())) {
         time_zone_changed(ui, &name, &rule);
@@ -3476,6 +3523,7 @@ fn start_pairing(ui: &AppWindow) {
 }
 
 fn handle_event(ui: &AppWindow, event: Event) {
+    let _slow = SlowPart::new("handle_event");
     // Home Assistant asking something of the panel stirs the clocks (the live preview's screenshots and the list of
     // notifications sent at every connection do not)
     let asked = match &event {
@@ -4582,6 +4630,7 @@ fn apply_time_format(ui: &AppWindow) {
 
 /// Taps, holds and drags from the pages and layers (`act(what, value)`).
 fn handle_act(ui: &AppWindow, what: &str, value: &str) {
+    let _slow = SlowPart::new("act");
     platform::note_activity();
     stir(ui);
     match what {
@@ -4809,6 +4858,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::env::remove_var("LD_LIBRARY_PATH");
     // the time zone kept with the integration's last settings (before any other thread starts)
     timezone::init(settings::load_panel_config().as_ref());
+    // Development: NSPANEL_SLINT_FULLWALK=1 makes Slint walk every `if`/`for` subtree before each frame and
+    // pointer event, as unpatched Slint 1.18.1 does (the patched i-slint-core skips the unchanged ones).
+    i_slint_core::model::set_full_instantiation_walk(std::env::var_os("NSPANEL_SLINT_FULLWALK").is_some());
+    // Development: NSPANEL_SLINT_EXIT_FULLWALK=1 sends the pointer's Exit (after every release) through the
+    // whole item tree, as unpatched Slint 1.18.1 does (the patched i-slint-core sends it along the last path).
+    i_slint_core::input::set_full_exit_walk(std::env::var_os("NSPANEL_SLINT_EXIT_FULLWALK").is_some());
+    // A press reaches a page's buttons SWIPE_PRESS_DELAY_MS after the finger lands (the home pager first waits to
+    // see whether it becomes a swipe; unpatched Slint: 100 ms). Development: NSPANEL_SWIPE_PRESS_DELAY_MS sets it
+    // (0: at once; 100: as unpatched).
+    i_slint_core::items::set_swipe_press_delay_ms(
+        std::env::var("NSPANEL_SWIPE_PRESS_DELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(SWIPE_PRESS_DELAY_MS),
+    );
 
     platform::install_screenshot_signal();
 
@@ -4888,6 +4949,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = (width, height);
         gpu::GpuWindow::new(Rc::clone(&display)).map_err(|e| format!("GPU renderer: {e}"))?
     };
+    // A screen larger than the 480 x 480 the UI is made for: scale it to the
+    // screen's width (top aligned; the rest stays black).
+    if width.min(height) > 480 {
+        let scale = width.min(height) as f32 / 480.0;
+        *platform::UI_SCALE.lock().unwrap() = scale;
+        window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        eprintln!("nspanel-app: screen {width}x{height}, UI scaled by {scale}");
+    }
     slint::platform::set_platform(Box::new(platform::PanelPlatform::new(Rc::clone(&window), display, touch)))
         .map_err(|e| format!("set_platform: {e:?}"))?;
 
@@ -5266,8 +5335,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             handle_act(&ui, what.as_str(), value.as_str());
         }
     });
+    // Development (NSPANEL_FRAME_STATS): when a home page comes on screen, to match it with slow frames.
+    #[cfg(feature = "gpu")]
+    ui.on_page_shown(|page, shown| gpu::note_page_shown(page, shown));
     let weak = ui.as_weak();
     ui.on_page_changed(move |now| {
+        let _slow = SlowPart::new("page_changed");
         platform::note_activity();
         // Pages that fetch while on screen (cameras) start or stop.
         if let Some(ui) = weak.upgrade() {

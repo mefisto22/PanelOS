@@ -176,6 +176,7 @@ These are in the development build; they make testing and debugging possible wit
 | `NSPANEL_API_DEBUG` | API message log | root only |
 | `NSPANEL_AEC_DUMP` | the microphones and the echo canceller's output written to a file | root only; the speech it records stays in the file; nothing is recorded while the microphone is muted |
 | `NSPANEL_FRAME_STATS`, `NSPANEL_NO_WEB`, `NSPANEL_NO_VOICE`, `PANELOS_GLASS` | frame times in the log; no web view; no microphones, wake words or player; the rain-on-glass GPU pass off | root only |
+| `NSPANEL_TOUCH_BOOST_MS` | how long the CPU stays at its highest clock after a touch (0: no boost); the app writes `scaling_min_freq` of the cpufreq policies | root only |
 | `NSPANEL_WEB_STATS`, `NSPANEL_DEV_DARK`, `WEBKIT_*` | web view frame timing in the log; backlight kept off; WebKit's own switches passed to the web helper | root only |
 | `/mnt/persist/panelos-web-data/console-log` | the dashboard web view writes the page's console messages to the log | dashboard details in `/var/log/messages` (RAM) |
 | `/mnt/persist/nspanel/dev_simulate_android` | updates as on a panel that keeps the stock Android, to try that path on one without it: the boot partition counts as Android's and is never written, the data partition stays unmounted and the bundles are kept on the persistent partition (`S10persist`, `S51panelos-ui`, `app/src/update.rs`) | root only; an update then replaces the running version with no Roll back, and a failed one starts whatever the boot partition holds |

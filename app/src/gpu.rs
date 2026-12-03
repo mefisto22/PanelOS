@@ -132,6 +132,8 @@ struct Stats {
     last: Option<std::time::Instant>,
     render: Vec<f32>,
     interval: Vec<f32>,
+    // cached layers drawn and rendered again, at `since` (the patched i-slint-core, see vendor/README.md)
+    layers: (u32, u32),
 }
 
 fn pct(v: &mut [f32], p: f32) -> f32 {
@@ -156,6 +158,19 @@ pub fn counts_from_now() {
     COUNTS_AT.with(|c| c.set(Some(std::time::Instant::now())));
 }
 
+/// The wall clock's milliseconds modulo 100 s (the time stamps of the slow-frame lines).
+fn wall_ms() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 100_000).unwrap_or(0)
+}
+
+/// Development (FRAME_STATS): a home page came on screen or went off it (app.slint, `page-shown`): logged with
+/// the slow frames' time stamp, as a page's first frame on screen may be one of them.
+pub fn note_page_shown(page: i32, shown: bool) {
+    if FRAME_STATS.load(Ordering::Relaxed) {
+        eprintln!("nspanel-app: page {page} {} at {} ms", if shown { "on screen" } else { "off screen" }, wall_ms());
+    }
+}
+
 fn note_frame(render_ms: f32, start: std::time::Instant) {
     use std::sync::atomic::Ordering;
     if !FRAME_STATS.load(Ordering::Relaxed) {
@@ -165,7 +180,7 @@ fn note_frame(render_ms: f32, start: std::time::Instant) {
     let recorded = T_RECORDED.with(|c| c.take());
     let present = T_PRESENT.with(|c| c.take());
     if render_ms > 40.0 {
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 100_000).unwrap_or(0);
+        let t = wall_ms();
         let ms = |a: std::time::Instant, b: std::time::Instant| b.saturating_duration_since(a).as_secs_f32() * 1000.0;
         let (rec, flush) = match (recorded, present) {
             (Some(r), Some(p)) => (ms(start, r), ms(r, p)),
@@ -177,7 +192,13 @@ fn note_frame(render_ms: f32, start: std::time::Instant) {
     STATS.with(|st| {
         let mut st = st.borrow_mut();
         let now = std::time::Instant::now();
-        let s = st.get_or_insert_with(|| Stats { since: now, last: None, render: Vec::new(), interval: Vec::new() });
+        let s = st.get_or_insert_with(|| Stats {
+            since: now,
+            last: None,
+            render: Vec::new(),
+            interval: Vec::new(),
+            layers: i_slint_core::item_rendering::layer_counters(),
+        });
         if let Some(l) = s.last.replace(now) {
             s.interval.push(now.duration_since(l).as_secs_f32() * 1000.0);
         }
@@ -190,8 +211,9 @@ fn note_frame(render_ms: f32, start: std::time::Instant) {
             // frames for a while: the counts are over all that time)
             let since = COUNTS_AT.with(|c| c.replace(Some(now))).map_or(secs, |t| now.duration_since(t).as_secs_f32()).max(0.001);
             let (made, tinted) = i_slint_renderer_skia::panelos_image_counts();
+            let layers = i_slint_core::item_rendering::layer_counters();
             eprintln!(
-                "nspanel-app: frames {:.1}/s (asked {}, animating {}, picture {}) | interval p50 {:.1} p99 {:.1} max {:.1} ms | render p50 {:.1} p99 {:.1} max {:.1} ms | {} | pictures made {:.1}/s, tinted {:.1}/s",
+                "nspanel-app: frames {:.1}/s (asked {}, animating {}, picture {}) | interval p50 {:.1} p99 {:.1} max {:.1} ms | render p50 {:.1} p99 {:.1} max {:.1} ms | {} | pictures made {:.1}/s, tinted {:.1}/s | layers drawn {} made {}",
                 n as f32 / secs,
                 why.0,
                 why.1,
@@ -204,11 +226,100 @@ fn note_frame(render_ms: f32, start: std::time::Instant) {
                 pct(&mut s.render, 1.0),
                 crate::dev::models_line(since),
                 made as f32 / since,
-                tinted as f32 / since
+                tinted as f32 / since,
+                layers.0.wrapping_sub(s.layers.0),
+                layers.1.wrapping_sub(s.layers.1)
             );
             *st = None;
+            touch_report();
         }
     });
+}
+
+/// Touch kinds of the touch-to-screen times.
+const TOUCH_KINDS: [&str; 3] = ["down", "move", "up"];
+/// A touch whose first frame comes later than this changed nothing on the screen: not counted.
+const TOUCH_STALE: std::time::Duration = std::time::Duration::from_secs(1);
+
+thread_local! {
+    /// Development (FRAME_STATS), touch to screen, per kind (down, move, up): the oldest touch not drawn yet, the
+    /// touch drawn in the frame waiting for its flip, and this window's times (ms; [3]: kernel stamp to the app).
+    static TOUCH_WAITING: Cell<[Option<std::time::Instant>; 3]> = const { Cell::new([None; 3]) };
+    static TOUCH_IN_FLIGHT: Cell<[Option<std::time::Instant>; 3]> = const { Cell::new([None; 3]) };
+    static TOUCH_MS: RefCell<[Vec<f32>; 4]> = const { RefCell::new([Vec::new(), Vec::new(), Vec::new(), Vec::new()]) };
+}
+
+/// Development (FRAME_STATS): a touch the kernel stamped at `at` was handed to the UI now. Its time to the
+/// screen ends when the first frame drawn after it is on the screen (the page flip completed).
+pub fn note_touch(event: &crate::touch::TouchEvent, at: std::time::Instant) {
+    use crate::touch::TouchEvent;
+    if !FRAME_STATS.load(Ordering::Relaxed) {
+        return;
+    }
+    let kind = match event {
+        TouchEvent::Down(..) | TouchEvent::TwoDown(..) => 0,
+        TouchEvent::Move(..) | TouchEvent::TwoMove(..) => 1,
+        TouchEvent::Up(..) | TouchEvent::TwoUp => 2,
+    };
+    TOUCH_WAITING.with(|w| {
+        let mut v = w.get();
+        if v[kind].is_none_or(|t| t.elapsed() > TOUCH_STALE) {
+            v[kind] = Some(at);
+        }
+        w.set(v);
+    });
+    TOUCH_MS.with(|m| m.borrow_mut()[3].push(at.elapsed().as_secs_f32() * 1000.0));
+}
+
+/// A frame went to its page flip: the touches before it are in it.
+fn touch_frame_queued() {
+    if !FRAME_STATS.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut v = TOUCH_WAITING.with(|w| w.replace([None; 3]));
+    for t in v.iter_mut() {
+        if t.is_some_and(|t| t.elapsed() > TOUCH_STALE) {
+            *t = None;
+        }
+    }
+    TOUCH_IN_FLIGHT.with(|f| f.set(v));
+}
+
+/// The frame of `touch_frame_queued` is on the screen (`shown`), or was passed over (a web frame took the screen).
+fn touch_frame_shown(shown: bool) {
+    let v = TOUCH_IN_FLIGHT.with(|f| f.replace([None; 3]));
+    if !shown || !FRAME_STATS.load(Ordering::Relaxed) {
+        return;
+    }
+    for (kind, t) in v.iter().enumerate() {
+        if let Some(t) = t {
+            let ms = t.elapsed().as_secs_f32() * 1000.0;
+            if ms > 100.0 {
+                eprintln!("nspanel-app: slow touch to screen: {} {ms:.0} ms", TOUCH_KINDS[kind]);
+            }
+            TOUCH_MS.with(|m| m.borrow_mut()[kind].push(ms));
+        }
+    }
+}
+
+/// The touch-to-screen line of the 5 s window (none without touches).
+fn touch_report() {
+    let mut ms = TOUCH_MS.with(|m| std::mem::take(&mut *m.borrow_mut()));
+    if ms[3].is_empty() {
+        return;
+    }
+    let part = |v: &mut Vec<f32>| {
+        if v.is_empty() {
+            "-".to_string()
+        } else {
+            format!("{} p50 {:.0} p90 {:.0} max {:.0}", v.len(), pct(v, 0.5), pct(v, 0.9), pct(v, 1.0))
+        }
+    };
+    let (down, mv, up, read) = (part(&mut ms[0]), part(&mut ms[1]), part(&mut ms[2]), part(&mut ms[3]));
+    eprintln!(
+        "nspanel-app: touch to screen ms: down {down} | move {mv} | up {up} | kernel to app {read} | {}",
+        crate::touch::boost_summary()
+    );
 }
 
 thread_local! {
@@ -408,6 +519,7 @@ impl GpuWindow {
             }
         }
         self.present().map_err(|e| PlatformError::Other(format!("present: {e}")))?;
+        touch_frame_queued();
         Ok(true)
     }
 
@@ -524,6 +636,7 @@ fn flip_done(display: &Rc<RefCell<Display>>, buffers: &Buffers) {
     if d.gbm_on_screen() {
         let next = buffers.pending.borrow_mut().take();
         if let Some(bo) = next {
+            touch_frame_shown(true);
             let old = buffers.shown.borrow_mut().replace(bo);
             if let Some(old) = old {
                 buffers.retire(old);
@@ -531,6 +644,7 @@ fn flip_done(display: &Rc<RefCell<Display>>, buffers: &Buffers) {
         }
     } else {
         // A web buffer is on screen: the UI's buffers are free again.
+        touch_frame_shown(false);
         let old = buffers.shown.borrow_mut().take();
         if let Some(old) = old {
             buffers.retire(old);
