@@ -3,6 +3,8 @@
   <img alt="PanelOS: open firmware for smart home wall panels" src="branding/kit/social/readme-header-light.png" width="100%">
 </picture>
 
+> **Fork.** This repository is a fork of [lauden-io/PanelOS](https://github.com/lauden-io/PanelOS) (0.1.0), modified to add the **Sonoff NSPanel Pro 120** (PX30S, 750 × 1334 screen). The changes are on the `nspanel-pro-120-upstream` branch; everything else is the work of the PanelOS authors. Licence unchanged: AGPL-3.0-or-later.
+
 Open-source Linux firmware for smart home wall panels: it replaces the closed vendor firmware with a minimal **mainline Linux** system built with **Buildroot**, running its own native interface for Home Assistant (**Rust + Slint**, drawn on the GPU) and a voice satellite. No cloud.
 
 Version **0.1.0** (what is new: [CHANGELOG.md](CHANGELOG.md)). Licence: AGPL-3.0-or-later ([LICENSE](LICENSE)).
