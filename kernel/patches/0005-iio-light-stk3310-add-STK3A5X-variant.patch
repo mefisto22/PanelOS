@@ -4,8 +4,8 @@ Subject: [PATCH] iio: light: stk3310: add STK3A5X variant
 Light and proximity sensor of the Sonoff NSPanel Pro 120 (I2C 0x46). The
 STK3A5X uses the STK3310 data and control registers; its vendor driver
 also does a software reset (0x80) and writes registers above 0x80 at
-start-up. Add a "sensortek,stk3a5x" variant with the vendor product IDs,
-a larger register map and the vendor start-up values.
+start-up. Add a "sensortek,stk3a5x" variant with the vendor product IDs
+(and 0x51, which the NSPanel Pro 120 reports), a larger register map and the vendor start-up values.
 
 ---
 diff --git a/Documentation/devicetree/bindings/iio/light/stk33xx.yaml b/Documentation/devicetree/bindings/iio/light/stk33xx.yaml
@@ -71,7 +71,7 @@ index 7c8a1d2b2..8f11f58f9 100644
 +	unsigned int init_seq_len;
 +};
 +
-+static const u8 stk3a5x_chip_ids[] = { 0x10, 0x20, 0x30, 0x50, 0x60 };
++static const u8 stk3a5x_chip_ids[] = { 0x10, 0x20, 0x30, 0x50, 0x51, 0x60 };
 +
 +/*
 + * Values written by the vendor driver of the Sonoff NSPanel Pro 120. The
