@@ -24,6 +24,10 @@
 #   PARTS_ONLY=1    only what an update package is made of (kernel.bin, ramdisk.cpio.xz,
 #                   cmdline.txt): no stock resource partition needed, no boot image
 #                   (the GitHub Actions build; each panel adds its own second stage)
+#   BOARD           86 (default) or 120: the Sonoff NSPanel Pro 120 (its own device tree,
+#                   kernel/configs/nspanel-pro-120.config, the safety check against the
+#                   stock device tree of STOCK_RESOURCE, which must come from a 120;
+#                   docs/hardware-120.md, docs/restore-120.md)
 #   PACKAGE=1       also the update package (tools/panelos_package.py, not signed) in
 #                   $OUT/package, with UI_BUNDLE and WEB_BUNDLE (defaults: $OUT/panelos-ui.squashfs,
 #                   /root/nspanel/br-web/images/rootfs.squashfs)
@@ -71,7 +75,13 @@ if [ -n "${PANELOS_BUILDER_KEY:-}" ] && ! grep -q "BEGIN PUBLIC KEY" "$PANELOS_B
   exit 1
 fi
 echo "== PanelOS $VERSION, $KIND image"
-DTB_NAME=px30-sonoff-nspanel-pro-86
+BOARD="${BOARD:-86}"
+case "$BOARD" in
+  86) DTB_NAME=px30-sonoff-nspanel-pro-86 ;;
+  120) DTB_NAME=px30-sonoff-nspanel-pro-120 ;;
+  *) echo "ERROR: BOARD=$BOARD: 86 or 120"; exit 1 ;;
+esac
+echo "== board: NSPanel Pro $BOARD"
 # Backlight from the bootloader logo on (the boot animation and S20backlight
 # use the same value).
 BOOT_BRIGHTNESS=180
@@ -117,6 +127,10 @@ fi
   make defconfig >/dev/null
   cp "$REPO/kernel/configs/nspanel.config" "$OUT/nspanel.config"  # merge_config.sh cannot handle spaces
   fragments=("$OUT/nspanel.config")
+  if [ "$BOARD" = 120 ]; then
+    cp "$REPO/kernel/configs/nspanel-pro-120.config" "$OUT/nspanel-pro-120.config"
+    fragments+=("$OUT/nspanel-pro-120.config")
+  fi
   if [ "$RELEASE" = 1 ]; then
     cp "$REPO/kernel/configs/release.config" "$OUT/release.config"
     fragments+=("$OUT/release.config")
@@ -124,12 +138,18 @@ fi
   scripts/kconfig/merge_config.sh -m .config "${fragments[@]}" >/dev/null
   make olddefconfig >/dev/null
   missing=0
+  # the panel, touch and key drivers of the board
+  if [ "$BOARD" = 120 ]; then
+    board_opts="DRM_PANEL_JADARD_JD9365DA_H3 TOUCHSCREEN_CHIPSEMI_CHSC5XXX ROCKCHIP_SARADC KEYBOARD_ADC KEYBOARD_GPIO"
+  else
+    board_opts="DRM_PANEL_SITRONIX_ST7701 TOUCHSCREEN_HYNITRON_CSTXXX"
+  fi
   for o in DRM_ROCKCHIP ROCKCHIP_VOP ROCKCHIP_DW_MIPI_DSI PHY_ROCKCHIP_INNO_DSIDPHY \
-           DRM_PANEL_SITRONIX_ST7701 DRM_FBDEV_EMULATION FRAMEBUFFER_CONSOLE BACKLIGHT_PWM \
+           $board_opts DRM_FBDEV_EMULATION FRAMEBUFFER_CONSOLE BACKLIGHT_PWM \
            PWM_ROCKCHIP I2C_RK3X MFD_RK8XX_I2C REGULATOR_RK808 MMC_DW_ROCKCHIP PSTORE_RAM \
            PSTORE_CONSOLE ROCKCHIP_THERMAL SYSCON_REBOOT_MODE BLK_DEV_INITRD \
            CFG80211 MAC80211 RTW88_8723DS PWRSEQ_SIMPLE RESET_GPIO EXT4_FS \
-           TOUCHSCREEN_HYNITRON_CSTXXX INPUT_EVDEV I2C_CHARDEV IIO STK3310 \
+           INPUT_EVDEV I2C_CHARDEV IIO STK3310 \
            SND SND_SOC SND_SOC_ROCKCHIP_I2S SND_SOC_RK817 SND_SIMPLE_CARD \
            SND_SOC_ROCKCHIP_PDM SND_SOC_DMIC DW_WATCHDOG WATCHDOG_HANDLE_BOOT_ENABLED \
            DRM_PANFROST PM_DEVFREQ SQUASHFS SQUASHFS_ZSTD BLK_DEV_LOOP RD_XZ; do
@@ -144,9 +164,29 @@ fi
   echo "== kernel: build"
   make -j"$JOBS" Image "rockchip/$DTB_NAME.dtb" 2>&1 | grep -E "error|Error" || true
   ls -la arch/arm64/boot/Image "arch/arm64/boot/dts/rockchip/$DTB_NAME.dtb"
+  if [ "$BOARD" = 120 ] && [ "$PARTS_ONLY" != 1 ]; then
+    # The 120's device tree against the stock one of the panel it is for: regulator voltages, relay and audio
+    # pins (a wrong voltage can damage the hardware; tools/check_nspanel120_dtb.py, docs/hardware-120.md)
+    rm -rf "$OUT/stock-res"
+    python3 -I "$REPO/tools/extract_rk_resource.py" "$STOCK_RESOURCE" "$OUT/stock-res" >/dev/null
+    python3 -I "$REPO/tools/check_nspanel120_dtb.py" "arch/arm64/boot/dts/rockchip/$DTB_NAME.dtb" \
+      "$OUT/stock-res/rk-kernel.dtb"
+  fi
   # The stock U-Boot gets the stock device tree and the boot logo (resource
   # image in the boot image's second stage); the chain loader in front of the
   # kernel hands the kernel its own device tree (tools/chainload).
+  if [ "$BOARD" = 120 ]; then
+    # The 120 as its test images (docs/restore-120.md), the only way its stock U-Boot has been seen to start a
+    # mainline kernel: the mainline device tree as rk-kernel.dtb in the second stage, the Image unpacked behind a
+    # branch at 0x180000. Not (yet) the 86's chain loader with the stock device tree for U-Boot and an LZ4-packed
+    # kernel: untested on the 120 (so no boot logo from U-Boot, and the image loads more slowly).
+    if [ "$PARTS_ONLY" != 1 ]; then
+      python3 "$REPO/tools/pack_rk_resource.py" "$OUT/resource.img" \
+        "rk-kernel.dtb=arch/arm64/boot/dts/rockchip/$DTB_NAME.dtb"
+    fi
+    python3 "$REPO/tools/arm64_branch_pad.py" arch/arm64/boot/Image "$OUT/kernel.bin" --offset 0x180000
+    exit 0
+  fi
   if [ "$PARTS_ONLY" != 1 ]; then
     bash "$REPO/tools/make_uboot_dtb.sh" "$STOCK_RESOURCE" scripts/dtc/dtc "$BOOT_BRIGHTNESS" "$OUT/uboot.dtb"
     python3 "$REPO/tools/pack_rk_resource.py" "$OUT/resource.img" \
@@ -254,6 +294,10 @@ echo "== boot image"
 # damaged primary table leaves the kernel with no partitions at all, even with
 # a valid backup.
 CMDLINE="earlycon=uart8250,mmio32,0xff160000 console=ttyS2,1500000n8 vt.global_cursor_default=0 loglevel=7 panic=10 clk_ignore_unused pd_ignore_unused regulator_ignore_unused gpt rdinit=/init"
+# The 120's VOP scans out of CMA (its IOMMU stays off, see the board DTS), and its screen buffers are 4 MB each
+# (750 x 1334): the console's, the app's two, the web view's three and the GPU renderer's three or four do not fit
+# the default 32 MiB (allocations failed at every app start).
+[ "$BOARD" = 120 ] && CMDLINE="$CMDLINE cma=64M"
 # panelos.id: the panel finds the partition it was started from by it (the slot whose header carries the id of
 # /proc/cmdline); it is made from the kernel's and the ramdisk's SHA-256, so two different builds never share one.
 BOOT_ID=$(python3 "$REPO/tools/panelos_package.py" id "$OUT/kernel.bin" "$ROOTFS")
