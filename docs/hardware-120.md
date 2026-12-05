@@ -298,9 +298,11 @@ unclaimed (measured). So the stock firmware does not use either sensor.
 Measured on a 120 under PanelOS (2026-12-05, read only): GPIO1_D6 and D7
 both read high, D6 with its internal pull-down on, so the bit-banged bus has
 external pull-ups. I2C1 0x40 does not answer (registers 0xFE/0xFF: no
-acknowledge): no CHT8305. The 120 DTS has the AHT20 as the stock resource
-DT (`i2c-aht`, `aosong,aht20`, mainline `aht10` hwmon driver,
-`CONFIG_I2C_GPIO`, `CONFIG_SENSORS_AHT10`).
+acknowledge): no CHT8305. Two test boots with the stock resource DT's
+bit-banged bus (`i2c-gpio`, 2 us) found no device at any address, with
+SDA = GPIO1_D7 / SCL = GPIO1_D6 (the stock order) and with the lines
+swapped (docs/restore-120.md): no AHT20 on this panel either. Neither sensor
+is in the 120 DTS.
 
 ## GPIOs on the running stock system [measured, read only]
 

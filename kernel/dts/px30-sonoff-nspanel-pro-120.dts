@@ -272,27 +272,6 @@
 			sound-dai = <&pdm_codec>;
 		};
 	};
-
-	/*
-	 * Temperature and humidity: AHT20 at 0x38 on a bit-banged I2C bus,
-	 * SDA GPIO1_D7, SCL GPIO1_D6, 2 us delay, as the stock resource DT's
-	 * gpio_i2c@3 (the stock boot DT disables it). Both lines read high
-	 * with GPIO1_D6's internal pull-down on: external pull-ups (measured,
-	 * docs/hardware-120.md).
-	 */
-	i2c-aht {
-		compatible = "i2c-gpio";
-		sda-gpios = <&gpio1 RK_PD7 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
-		scl-gpios = <&gpio1 RK_PD6 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
-		i2c-gpio,delay-us = <2>;
-		#address-cells = <1>;
-		#size-cells = <0>;
-
-		temperature-sensor@38 {
-			compatible = "aosong,aht20";
-			reg = <0x38>;
-		};
-	};
 };
 
 &cpu0 {

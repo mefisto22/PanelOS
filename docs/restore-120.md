@@ -1942,5 +1942,9 @@ Way back:
   made but not bound (no hwmon); `i2cget -y 4 0x38`: no acknowledge; `i2cdetect -y -r 4`: no device at any
   address. Both lines idle high. Watchdog, pstore copy and app as before.
 - [KÖVETKEZTETÉS] No AHT20 answers on this panel with SDA = GPIO1_D7, SCL = GPIO1_D6 (the stock resource DT's
-  order); either it is not fitted (the stock boot DT disables it too) or the lines differ. Not tried: swapped
-  lines.
+  order); either it is not fitted (the stock boot DT disables it too) or the lines differ.
+- [MÉRT] Swapped lines (test image only, the same kernel and ramdisk with SDA = GPIO1_D6, SCL = GPIO1_D7 in its
+  DTB, `recovery-swap.img` SHA-256 `becaae6e…`): `using lines 574 (SDA) and 575 (SCL)`, `i2cdetect` again no
+  device at any address, 0x38 no acknowledge.
+- [KÖVETKEZTETÉS] No AHT20 is fitted on this 120. The `i2c-aht` node and `CONFIG_I2C_GPIO`/`CONFIG_SENSORS_AHT10`
+  are taken out again.
