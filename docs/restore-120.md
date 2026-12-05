@@ -1925,3 +1925,7 @@ Way back:
   compatible); the 86 keeps the chain loader's watchdog.
 - [MÉRT] pstore works: `mount -t pstore pstore /mnt` shows `console-ramoops-0` (the previous boot's console)
   after a warm restart. A cold start (power off) loses it. PanelOS does not mount pstore by itself.
+- [MÉRT] Image with `S01watchdog` (`recovery-dev.img` 40 783 872 bytes, SHA-256 `fead97e5…`) written to
+  `recovery` (read back equal) and started: `nspanel-watchdog: started` at 9 s, `WDT_CR` `0x09`, the app runs,
+  no CMA failure. A normal `reboot` with the watchdog running: back in PanelOS after about 22 s, the
+  watchdog started again.
