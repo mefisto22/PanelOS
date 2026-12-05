@@ -1881,3 +1881,24 @@ Way back:
   dashboard, Wi-Fi up, 44 °C, no panic or image error in the log.
 - **G8 passed:** on the 120 PanelOS now starts on every start, warm or cold; the stock Android no longer
   runs and therefore no longer rewrites `recovery`. L1 (`nspanel-bootmode android`) is still untried.
+
+### First image from `BOARD=120 tools/build_image.sh` (2026-12-05, PanelOS 0.1.0)
+
+- Build: `BOARD=120 tools/build_image.sh` (development image) with the stock resource partition of this panel;
+  the stock device tree check passed. `recovery-dev.img` 40 781 824 bytes (SHA-256 `b376f8a4…`): it fits the
+  64 MiB recovery partition, not the 32 MiB boot partition of the stock table. Its packing is the one the panel
+  has booted since test 22: the boot image header (kernel 18 808 832 bytes, a branch to 0x180000, second stage
+  48 640 bytes, load addresses) is the same as that of `19b0a4f2…`. The command line adds `gpt`, `cma=64M`
+  and `panelos.id`.
+- The build needs `bison`, `flex`, `libssl-dev` and `libelf-dev` for the kernel (as the install guide lists).
+- `tools/build_image_120.sh` (the staged build of tests 21–23) is gone: `BOARD=120 tools/build_image.sh`
+  replaces it. `tools/build_kernel_120.sh` stays for the test images (`tools/build_test_image_120.sh`).
+- Written with the user's consent from the running PanelOS: the image copied to `/tmp`, its SHA-256 checked,
+  `dd` to `recovery` (`mmcblk0p7`), read back (`b376f8a4…`, the first 40 781 824 bytes), `reboot`.
+- [MÉRT] SSH answered about 30 s after the command. `/etc/panelos-version` 0.1.0; CMA 65 536 kB, about 28 MB
+  free with the app running, no `cma … alloc failed` (before: two at every app start, with 32 MiB); touch
+  (CHSC5xxx), light sensor (stk3310 driver, STK3A5X variant), Wi-Fi up; the UI from
+  `/mnt/persist/panelos-ui.squashfs` (the 0.1.0 GPU bundle), 750 x 1334 scaled by 1.5625; Home Assistant
+  session made; first frame 4.8 s after the display was opened. The user checked display and touch by eye.
+- `/mnt/data` is not mounted on the 120: its `userdata` partition is the stock Android's, without the
+  `panelos-data` label (`S10persist`). Not needed while the 120 has no PanelOS partition table.
