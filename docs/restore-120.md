@@ -1902,3 +1902,15 @@ Way back:
   session made; first frame 4.8 s after the display was opened. The user checked display and touch by eye.
 - `/mnt/data` is not mounted on the 120: its `userdata` partition is the stock Android's, without the
   `panelos-data` label (`S10persist`). Not needed while the 120 has no PanelOS partition table.
+
+### Watchdog and pstore on the 120 (2026-12-05, read only)
+
+- [MÉRT] The SoC watchdog does not run: `WDT_CR` (`0xff1e0000`) reads `0x00000008`, enable bit 0 clear
+  (`WDT_TORR` `0x0F`); nothing has `/dev/watchdog` open. On the 86 the chain loader starts it
+  (`docs/bringup.md`, Watchdog); the 120 boots without the chain loader, so nothing starts it, and
+  `WATCHDOG_HANDLE_BOOT_ENABLED` only feeds a watchdog that already runs.
+- [KÖVETKEZTETÉS] A kernel hang on the 120 is not reset: the panel stays frozen until it is powered off.
+  `panic=10` still restarts after a panic. Starting the watchdog needs a change (the chain loader on the 120,
+  or user space opening `/dev/watchdog`); untested, and a mistake there can reset the panel in a loop.
+- [MÉRT] pstore works: `mount -t pstore pstore /mnt` shows `console-ramoops-0` (the previous boot's console)
+  after a warm restart. A cold start (power off) loses it. PanelOS does not mount pstore by itself.
