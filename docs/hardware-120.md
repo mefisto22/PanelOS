@@ -358,6 +358,22 @@ GPIO3_C2..C5: as a GPIO, as a `gpio-hog`, or in the pinctrl of an enabled
 node (each case tested with a wrong DTB). Nothing in the 120 port writes vendor
 storage, so the relay state saved by the stock firmware stays as it is.
 
+Measured under PanelOS (2026-12-05, nothing connected to the relays): after
+boot the four lines are inputs (GPIO3 `SWPORTA_DDR` 0xff270004 bits 18..21
+clear), low. `nspanel-relay` (`buildroot/board/nspanel/src/nspanel-relay.c`,
+in `/usr/sbin`) finds the lines by name (`relay1`..`relay4`) and drives them
+through the GPIO character device:
+
+    nspanel-relay status          # relay1: off ... (reads "as is")
+    nspanel-relay 1 on            # GPIO3_C2 high
+    nspanel-relay 1 off
+
+Each line followed the command on the pin (`EXT_PORTA` bit 18..21) and kept
+its level after the tool exited (the line is released, the output stays);
+afterwards the four lines are outputs, low. Not measured: whether the relays
+in the wall part switch (nothing connected, no click checked). A restart
+leaves them to U-Boot again; nothing restores a state.
+
 ## Board, connectors and test pads [photos, G3]
 
 From the user's photos of the opened display unit (2026-11-21). Positions
