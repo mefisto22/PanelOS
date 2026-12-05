@@ -1933,3 +1933,14 @@ Way back:
   `/mnt/persist/nspanel/pstore/boot-NNNNNN/` (gzip, root only, the last 5 boots), so the end of a boot that the
   watchdog reset can be read. [MÉRT] Run 7 times by hand on the panel: 7 folders made, the oldest 2 removed,
   each 9.5 kB packed (the console log of the boot before); the test folders were removed afterwards.
+
+### AHT20 test boot (2026-12-05, with the user's consent)
+
+- Image with the `i2c-aht` bus and `aosong,aht20` at 0x38 (`recovery-dev.img` 40 777 728 bytes, SHA-256
+  `20e33b64…`), written to `recovery`, read back equal, started.
+- [MÉRT] `i2c-gpio i2c-aht: using lines 575 (SDA) and 574 (SCL)` (GPIO1_D7, D6), bus `i2c-4`; device `4-0038`
+  made but not bound (no hwmon); `i2cget -y 4 0x38`: no acknowledge; `i2cdetect -y -r 4`: no device at any
+  address. Both lines idle high. Watchdog, pstore copy and app as before.
+- [KÖVETKEZTETÉS] No AHT20 answers on this panel with SDA = GPIO1_D7, SCL = GPIO1_D6 (the stock resource DT's
+  order); either it is not fitted (the stock boot DT disables it too) or the lines differ. Not tried: swapped
+  lines.
