@@ -293,9 +293,14 @@ bit-banged I2C bus on GPIO1_D6/D7, `gpio_i2c@3`) and CHT8305 ("twi.1" /
 `temp1_input`/`humidity1_input`). The DTB the stock system boots with
 disables both (see "Which stock DT"); on the running system there is no
 I2C bus 3, no `twi.1` device and no `1-0040`, and GPIO1_D6/D7 are
-unclaimed (measured). So this firmware does not use either sensor, and
-neither is ported. Whether one is fitted is not known; finding out means
-probing an I2C bus, which is left for a test boot.
+unclaimed (measured). So the stock firmware does not use either sensor.
+
+Measured on a 120 under PanelOS (2026-12-05, read only): GPIO1_D6 and D7
+both read high, D6 with its internal pull-down on, so the bit-banged bus has
+external pull-ups. I2C1 0x40 does not answer (registers 0xFE/0xFF: no
+acknowledge): no CHT8305. The 120 DTS has the AHT20 as the stock resource
+DT (`i2c-aht`, `aosong,aht20`, mainline `aht10` hwmon driver,
+`CONFIG_I2C_GPIO`, `CONFIG_SENSORS_AHT10`).
 
 ## GPIOs on the running stock system [measured, read only]
 
