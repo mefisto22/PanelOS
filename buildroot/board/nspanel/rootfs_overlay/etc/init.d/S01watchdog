@@ -1,0 +1,37 @@
+#!/bin/sh
+# Start the SoC watchdog on the NSPanel Pro 120.
+#
+# On the 86 the chain loader starts the watchdog before the kernel, and the
+# kernel feeds it (docs/bringup.md, Watchdog). The 120 boots without the chain
+# loader, so its watchdog stays off and a hung kernel stays hung until the
+# panel loses power. Here busybox's watchdog daemon opens /dev/watchdog (which
+# starts it, dw-wdt, about 21 s at most) and feeds it every 5 s. Measured on a
+# 120: with the daemon stopped (SIGSTOP) the panel reset after about 20 s and
+# started PanelOS again (docs/restore-120.md).
+#
+# "stop" ends the daemon with SIGTERM (magic close). The dw-wdt cannot be
+# switched off again once running; from then on the kernel feeds it, as on the
+# 86 (WATCHDOG_HANDLE_BOOT_ENABLED), so a normal restart or power-off is not cut
+# short. Measured: the panel kept running after "stop".
+
+case "$1" in
+start)
+	grep -q 'sonoff,nspanel-pro-120' /proc/device-tree/compatible 2>/dev/null || exit 0
+	[ -c /dev/watchdog ] || exit 0
+	if busybox watchdog -T 20 -t 5 /dev/watchdog; then
+		echo "<5>nspanel-watchdog: started (20 s, fed every 5 s)" > /dev/kmsg
+	else
+		echo "<4>nspanel-watchdog: could not start" > /dev/kmsg
+	fi
+	;;
+stop)
+	for p in $(pidof busybox 2>/dev/null); do
+		case "$({ tr '\0' ' ' < "/proc/$p/cmdline"; } 2>/dev/null)" in
+		"busybox watchdog "*) kill "$p" ;;
+		esac
+	done
+	;;
+restart | reload)
+	;;
+esac
+exit 0

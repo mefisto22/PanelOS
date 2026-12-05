@@ -1912,5 +1912,16 @@ Way back:
 - [KÖVETKEZTETÉS] A kernel hang on the 120 is not reset: the panel stays frozen until it is powered off.
   `panic=10` still restarts after a panic. Starting the watchdog needs a change (the chain loader on the 120,
   or user space opening `/dev/watchdog`); untested, and a mistake there can reset the panel in a loop.
+
+#### Watchdog started from user space (2026-12-05, with the user's consent)
+
+- [MÉRT] On the running panel: `busybox watchdog -T 20 -t 5 /dev/watchdog` set `WDT_CR` to `0x09` (enabled);
+  the panel ran on for a minute. `kill -STOP` of the daemon: the panel stopped answering after 19 s and was
+  back in PanelOS 34 s after the command, uptime 0 min; the pstore console ends at the test's own kernel log
+  line, with no panic and no restart message (a hardware reset).
+- [MÉRT] `S01watchdog stop` (SIGTERM, magic close): `WDT_CR` stays `0x09` (dw-wdt cannot be switched off), the
+  kernel feeds it from then on, the panel kept running past 40 s.
+- `S01watchdog` (new) starts the daemon at boot on the 120 only (`sonoff,nspanel-pro-120` in the device tree's
+  compatible); the 86 keeps the chain loader's watchdog.
 - [MÉRT] pstore works: `mount -t pstore pstore /mnt` shows `console-ramoops-0` (the previous boot's console)
   after a warm restart. A cold start (power off) loses it. PanelOS does not mount pstore by itself.
