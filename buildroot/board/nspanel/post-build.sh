@@ -15,6 +15,8 @@ if [ "${PANELOS_RELEASE:-0}" = 1 ]; then
 		"$TARGET/etc/default/dropbear" "$TARGET/etc/init.d/S50dropbear" "$TARGET/etc/init.d/S49sshhostkey"
 	# syslog lines copied into the kernel log (and so into pstore and onto the serial console)
 	rm -f "$TARGET/etc/init.d/S98logforward"
+	# the previous boot's pstore log kept in /mnt/persist
+	rm -f "$TARGET/etc/init.d/S12pstore"
 	# bring-up tools nothing in the system runs (i2cset and amixer stay: the app and S30audio use them)
 	rm -f "$TARGET/usr/bin/evtest" "$TARGET/usr/bin/aplay" "$TARGET/usr/bin/speaker-test" \
 		"$TARGET/usr/sbin/gpio-pulse" "$TARGET/usr/sbin/touch-paint"

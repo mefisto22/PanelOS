@@ -1929,3 +1929,7 @@ Way back:
   `recovery` (read back equal) and started: `nspanel-watchdog: started` at 9 s, `WDT_CR` `0x09`, the app runs,
   no CMA failure. A normal `reboot` with the watchdog running: back in PanelOS after about 22 s, the
   watchdog started again.
+- `S12pstore` (new, development build only): at boot it copies what pstore holds of the previous boot to
+  `/mnt/persist/nspanel/pstore/boot-NNNNNN/` (gzip, root only, the last 5 boots), so the end of a boot that the
+  watchdog reset can be read. [MÉRT] Run 7 times by hand on the panel: 7 folders made, the oldest 2 removed,
+  each 9.5 kB packed (the console log of the boot before); the test folders were removed afterwards.
