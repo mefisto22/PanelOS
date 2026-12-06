@@ -28,6 +28,13 @@ import shutil
 import tarfile
 
 MODEL = "nspanel-pro-86"
+# the NSPanel Pro 120 (fork mefisto22/PanelOS): its own kernel and device tree, so never an 86 package
+MODEL_120 = "nspanel-pro-120"
+
+
+def panel_model(device_model: object) -> str:
+    """The package model for a panel by the model its device reports ("NSPanel Pro 120", "NSPanel Pro 86 Gen1")."""
+    return MODEL_120 if isinstance(device_model, str) and "120" in device_model else MODEL
 MANIFEST = "manifest.json"
 SIGNATURE = "manifest.sig"
 FORMAT = 1

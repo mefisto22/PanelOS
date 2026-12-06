@@ -338,7 +338,7 @@ if [ "${PACKAGE:-0}" = 1 ]; then
   echo "== update package (not signed)"
   python3 "$REPO/tools/panelos_package.py" build --out "$OUT/package" --version "$VERSION" \
     --kernel "$OUT/kernel.bin" --ramdisk "$OUT/ramdisk.cpio.xz" --ui "$UI_BUNDLE" --web "$WEB_BUNDLE" \
-    --cmdline "$CMDLINE"
+    --cmdline "$CMDLINE" --model "nspanel-pro-$BOARD"
 fi
 mkdir -p /tmp/nspanel_out
 cp "$OUT/recovery-dev.img" "$OUT/recovery-dev.img.md5" /tmp/nspanel_out/

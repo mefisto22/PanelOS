@@ -12,6 +12,13 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub const MODEL: &str = "nspanel-pro-86";
+/// The packages for the NSPanel Pro 120: its own kernel (device tree) and ramdisk, never one of the 86's.
+pub const MODEL_120: &str = "nspanel-pro-120";
+
+/// The model of the packages this panel takes.
+pub fn model() -> &'static str {
+    if crate::panel_device::is_120() { MODEL_120 } else { MODEL }
+}
 pub const FORMAT: u64 = 1;
 /// The trusted public keys in the image.
 pub const KEY_DIR: &str = "/etc/panelos/keys";
@@ -158,8 +165,8 @@ pub fn parse(bytes: &[u8]) -> Result<Manifest, String> {
     if raw.format != FORMAT {
         return Err(format!("The package's format ({}) is not one this PanelOS knows; it needs a newer PanelOS.", raw.format));
     }
-    if raw.model != MODEL {
-        return Err(format!("The package is for another device ({}), not this panel ({MODEL}).", raw.model));
+    if raw.model != model() {
+        return Err(format!("The package is for another device ({}), not this panel ({}).", raw.model, model()));
     }
     if !version_ok(&raw.version) || !version_ok(&raw.min_from) {
         return Err("The package's manifest has a version this panel cannot read.".into());
@@ -314,7 +321,7 @@ pub mod tests {
         serde_json::to_vec_pretty(&serde_json::json!({
             "format": 1,
             "version": version,
-            "model": MODEL,
+            "model": model(),
             "min_from": min_from,
             "min_integration": "0.1.0",
             "released": "2026-12-01",

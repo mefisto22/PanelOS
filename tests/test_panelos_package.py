@@ -61,6 +61,15 @@ class PackageTest(unittest.TestCase):
         files = write_parts(self.d, tag)
         return pp.build(self.d / "out", version, files, CMDLINE, "0.1.0", "0.1.0", "2026-12-01")
 
+    def test_model_120(self):
+        files = write_parts(self.d)
+        tar = pp.build(self.d / "out", "0.1.1", files, CMDLINE, "0.1.0", "0.1.0", "2026-12-01", "nspanel-pro-120")
+        self.assertEqual(tar.name, "panelos-0.1.1-nspanel-pro-120.tar")
+        manifest, _, _ = pp.read_package(tar)
+        self.assertEqual(pp.check_manifest(manifest)["model"], "nspanel-pro-120")
+        with self.assertRaises(pp.PackageError):
+            pp.make_manifest("0.1.1", files, CMDLINE, "0.1.0", "0.1.0", "2026-12-01", "nspanel-pro-99")
+
     def test_build_lists_every_part(self):
         tar = self.build()
         self.assertEqual(tar.name, "panelos-0.1.1-nspanel-pro-86.tar")

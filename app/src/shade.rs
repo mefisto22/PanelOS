@@ -86,7 +86,7 @@ pub fn fill(ui: &AppWindow) {
         let ha = s.config.as_ref().map(|c| c.ha_url.trim_end_matches('/').to_string()).unwrap_or_default();
         let about = vec![
             info_row("PanelOS", format!("Version {}", crate::update::running_version())),
-            info_row("Model", crate::panel_device::MODEL.to_string()),
+            info_row("Model", crate::panel_device::model().to_string()),
             // the name the PanelOS integration knows the panel by (its Panel ID)
             info_row("Panel ID", crate::panel_id::get().to_string()),
             info_row("Address", ip.unwrap_or_else(|| "–".into())),

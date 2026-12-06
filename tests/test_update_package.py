@@ -152,6 +152,17 @@ class Manifests(unittest.TestCase):
         # an integration or panel version that is not a version (a development build) does not block
         self.assertIsNone(pkg.offer_reason(info, "dev", "dev"))
 
+    def test_nspanel_pro_120(self) -> None:
+        # the 120 has its own kernel: an 86 package is never offered to it, nor a 120 package to an 86
+        self.assertEqual(pkg.panel_model("NSPanel Pro 120"), "nspanel-pro-120")
+        self.assertEqual(pkg.panel_model("NSPanel Pro 86 Gen1"), "nspanel-pro-86")
+        self.assertEqual(pkg.panel_model(None), "nspanel-pro-86")
+        info = pkg.parse_manifest(manifest_bytes()).info()
+        self.assertIn("another panel model", pkg.offer_reason(info, "0.1.0", "0.1.0", pkg.panel_model("NSPanel Pro 120")))
+        info_120 = {**info, "model": "nspanel-pro-120"}
+        self.assertIsNone(pkg.offer_reason(info_120, "0.1.0", "0.1.0", pkg.panel_model("NSPanel Pro 120")))
+        self.assertIn("another panel model", pkg.offer_reason(info_120, "0.1.0", "0.1.0"))
+
 
 @needs_crypto
 class Signatures(unittest.TestCase):

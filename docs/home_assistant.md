@@ -22,26 +22,28 @@ The voice satellite stays on Home Assistant's built-in ESPHome integration: the 
 
 Pick the way that matches your Home Assistant. You need an administrator user in Home Assistant.
 
+This fork (mefisto22/PanelOS, the NSPanel Pro 120 port) installs the integration from its own repository, and the integration looks for panel updates in this fork's releases, not in lauden-io/PanelOS's: those are for the NSPanel Pro 86 (their own kernel and device tree), and a 120 running the port's PanelOS 0.1.0 still reports itself as an 86. From the next version on a 120 reports its own model (`NSPanel Pro 120`, packages `panelos-<version>-nspanel-pro-120.tar`), and the integration and the panel both refuse a package for the other model.
+
 ### A. Marketplace (Home Assistant 2026.11 and later)
 
 The Marketplace is built into Home Assistant since 2026.11 (it replaces HACS).
 
 1. In Home Assistant open **Settings → Marketplace**.
 2. The first time, connect it to GitHub when it asks: it shows a code, you open the GitHub page it links, sign in to GitHub and enter the code. A free GitHub account is enough.
-3. Select **Add from link** and enter the repository URL: `https://github.com/lauden-io/PanelOS`
+3. Select **Add from link** and enter the repository URL: `https://github.com/mefisto22/PanelOS`
 4. Open **PanelOS** in the list and select **Download**. (The repository must be public for this; the Marketplace cannot read private repositories.)
 5. Restart Home Assistant: **Settings → System**, the power icon at the top right, **Restart Home Assistant**.
 6. Continue with [Set up](#set-up).
 
 ### B. HACS (Home Assistant before 2026.11, with HACS installed)
 
-[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=lauden-io&repository=PanelOS&category=integration)
+[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=mefisto22&repository=PanelOS&category=integration)
 
 The button opens steps 1–3 in your Home Assistant.
 
 1. Open **HACS** in the sidebar.
 2. Select the **three dots** at the top right → **Custom repositories**.
-3. Repository: `https://github.com/lauden-io/PanelOS`, Type: **Integration** → **Add**, then close the window.
+3. Repository: `https://github.com/mefisto22/PanelOS`, Type: **Integration** → **Add**, then close the window.
 4. Search for **PanelOS** in HACS, open it and select **Download**, then **Download** again.
 5. Restart Home Assistant: **Settings → System**, the power icon at the top right, **Restart Home Assistant**.
 6. Continue with [Set up](#set-up).

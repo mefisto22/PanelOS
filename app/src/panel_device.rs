@@ -14,6 +14,24 @@ use crate::esphome::{Control, DeviceState};
 pub const NAME: &str = "NSPanel Pro";
 pub const MANUFACTURER: &str = "PanelOS";
 pub const MODEL: &str = "NSPanel Pro 86 Gen1";
+/// The NSPanel Pro 120 (750 x 1334 screen), the same system on other hardware.
+pub const MODEL_120: &str = "NSPanel Pro 120";
+
+/// Whether this is an NSPanel Pro 120: its device tree says so (`sonoff,nspanel-pro-120`). Read once; anywhere
+/// without a device tree (a test on a computer) it is the 86.
+pub fn is_120() -> bool {
+    static IS_120: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IS_120.get_or_init(|| {
+        std::fs::read("/proc/device-tree/compatible")
+            .map(|raw| raw.split(|b| *b == 0).any(|c| c == b"sonoff,nspanel-pro-120"))
+            .unwrap_or(false)
+    })
+}
+
+/// The model as Home Assistant shows it: this panel's.
+pub fn model() -> &'static str {
+    if is_120() { MODEL_120 } else { MODEL }
+}
 
 pub const THEMES: [(&str, &str); 3] = [("dark", "Dark"), ("light", "Light"), ("auto", "Auto")];
 pub const STYLES: [(&str, &str); 2] = [("clock", "Clock"), ("black", "Screen off")];
@@ -56,7 +74,7 @@ pub fn device_info(mac: &str) -> Value {
         // a panel with a name of its own carries it: "NSPanel Pro (kitchen)"
         "name": crate::panel_id::label(NAME),
         "manufacturer": MANUFACTURER,
-        "model": MODEL,
+        "model": model(),
         // the running system's version, the one the updater reports (a development build's may carry a suffix)
         "sw_version": crate::update::running_version(),
         "mac": mac,

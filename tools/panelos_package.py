@@ -51,6 +51,9 @@ import tarfile
 from pathlib import Path
 
 MODEL = "nspanel-pro-86"
+# the models a package can be for: the 86 and the NSPanel Pro 120 (its own kernel and device tree; the panel
+# takes only its own model's packages, app/src/update_pkg.rs model())
+MODELS = ("nspanel-pro-86", "nspanel-pro-120")
 FORMAT = 1
 # name, file, the most bytes it may have (the panel refuses more)
 PARTS = [
@@ -106,12 +109,14 @@ def with_boot_id(cmdline: str, ident: str) -> str:
     return " ".join(words + [f"panelos.id={ident}"])
 
 
-def package_name(version: str) -> str:
-    return f"panelos-{version}-{MODEL}.tar"
+def package_name(version: str, model: str = MODEL) -> str:
+    return f"panelos-{version}-{model}.tar"
 
 
 def make_manifest(version: str, files: dict[str, Path], cmdline: str, min_from: str, min_integration: str,
-                  released: str) -> bytes:
+                  released: str, model: str = MODEL) -> bytes:
+    if model not in MODELS:
+        raise PackageError(f"the model must be one of {', '.join(MODELS)}")
     if not version_ok(version) or not version_ok(min_from) or not version_ok(min_integration):
         raise PackageError("a version must be major.minor.patch[-pre], at most 16 bytes")
     parts = []
@@ -130,7 +135,7 @@ def make_manifest(version: str, files: dict[str, Path], cmdline: str, min_from: 
     manifest = {
         "format": FORMAT,
         "version": version,
-        "model": MODEL,
+        "model": model,
         "min_from": min_from,
         "min_integration": min_integration,
         "released": released,
@@ -141,10 +146,10 @@ def make_manifest(version: str, files: dict[str, Path], cmdline: str, min_from: 
 
 
 def build(out: Path, version: str, files: dict[str, Path], cmdline: str, min_from: str, min_integration: str,
-          released: str) -> Path:
+          released: str, model: str = MODEL) -> Path:
     out.mkdir(parents=True, exist_ok=True)
-    manifest = make_manifest(version, files, cmdline, min_from, min_integration, released)
-    tar_path = out / package_name(version)
+    manifest = make_manifest(version, files, cmdline, min_from, min_integration, released, model)
+    tar_path = out / package_name(version, model)
     tmp = tar_path.with_suffix(".tar.part")
     with tarfile.open(tmp, "w", format=tarfile.GNU_FORMAT) as tar:
         _add_bytes(tar, "manifest.json", manifest)
@@ -197,7 +202,7 @@ def check_manifest(manifest: bytes) -> dict:
         m = json.loads(manifest)
     except ValueError as e:
         raise PackageError(f"manifest.json cannot be read: {e}") from e
-    if m.get("format") != FORMAT or m.get("model") != MODEL:
+    if m.get("format") != FORMAT or m.get("model") not in MODELS:
         raise PackageError("manifest.json: wrong format or model")
     for key in ("version", "min_from"):
         if not isinstance(m.get(key), str) or not version_ok(m[key]):
@@ -351,6 +356,7 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--min-from", default="0.1.0")
     b.add_argument("--min-integration", default="0.1.0")
     b.add_argument("--released", default=datetime.date.today().isoformat())
+    b.add_argument("--model", default=MODEL, choices=MODELS, help="the panel model the package is for")
     k = sub.add_parser("keygen")
     k.add_argument("--out", required=True, type=Path)
     k.add_argument("--name", required=True)
@@ -368,7 +374,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if a.cmd == "build":
             files = {name: getattr(a, name) for name, _, _ in PARTS}
-            tar = build(a.out, a.version, files, a.cmdline, a.min_from, a.min_integration, a.released)
+            tar = build(a.out, a.version, files, a.cmdline, a.min_from, a.min_integration, a.released, a.model)
             print(f"{tar}: {tar.stat().st_size} bytes, not signed yet")
         elif a.cmd == "keygen":
             priv, pub = keygen(a.out, a.name, _ask_passphrase(twice=True))

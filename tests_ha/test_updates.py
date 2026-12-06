@@ -34,9 +34,9 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 PANEL = "test-panel"
-RELEASES = "https://api.github.com/repos/lauden-io/PanelOS/releases"
-DOWNLOAD = "https://github.com/lauden-io/PanelOS/releases/download/v{v}/panelos-{v}-nspanel-pro-86.tar"
-SIG = "https://github.com/lauden-io/PanelOS/releases/download/v{v}/manifest.sig"
+RELEASES = "https://api.github.com/repos/mefisto22/PanelOS/releases"
+DOWNLOAD = "https://github.com/mefisto22/PanelOS/releases/download/v{v}/panelos-{v}-nspanel-pro-86.tar"
+SIG = "https://github.com/mefisto22/PanelOS/releases/download/v{v}/manifest.sig"
 # the parts as tools/panelos_package.py names them (file: part name)
 # the UI bundle larger than the first bytes read for the manifest (256 KiB), as a real one is
 PARTS = {"kernel.bin": b"K" * 3000, "ramdisk.cpio.xz": b"R" * 1500, "panelos-ui.squashfs": b"U" * 300000, "panelos-web.squashfs": b"W" * 20000}
@@ -83,9 +83,9 @@ def package(private: Ed25519PrivateKey, version: str, *, min_integration: str = 
 def release_json(version: str, data: bytes, *, prerelease: bool = False, body: str = "Fixes and new looks.", sig: bool = True) -> dict:
     release = {
         "tag_name": f"v{version}", "name": f"PanelOS {version}", "draft": False, "prerelease": prerelease, "body": body,
-        "html_url": f"https://github.com/lauden-io/PanelOS/releases/tag/v{version}", "published_at": "2026-12-01T10:00:00Z",
+        "html_url": f"https://github.com/mefisto22/PanelOS/releases/tag/v{version}", "published_at": "2026-12-01T10:00:00Z",
         "assets": [
-            {"name": "panelos.zip", "size": 10, "browser_download_url": "https://github.com/lauden-io/PanelOS/releases/download/x/panelos.zip", "digest": None},
+            {"name": "panelos.zip", "size": 10, "browser_download_url": "https://github.com/mefisto22/PanelOS/releases/download/x/panelos.zip", "digest": None},
             {"name": f"panelos-{version}-nspanel-pro-86.tar", "size": len(data), "browser_download_url": DOWNLOAD.format(v=version),
              "digest": "sha256:" + hashlib.sha256(data).hexdigest()},
         ],
@@ -266,6 +266,40 @@ async def test_release_not_signed_with_release_key(hass, hass_ws_client, aioclie
     assert state.state == "off"
     assert "not signed with a PanelOS release key" in state.attributes["release_summary"]
     assert not (tmp_path / ".cache" / "panelos" / "updates" / "0.1.1").exists()
+
+
+@pytest.mark.parametrize("looked_into", [False, True])
+async def test_an_nspanel_pro_120_is_never_offered_an_86_package(hass, hass_ws_client, aioclient_mock, tmp_path, looked_into):
+    """A panel that reports itself as an NSPanel Pro 120 is not offered a package for the 86 (its own kernel), whether
+    the release's manifest is known yet or not."""
+    private, public = new_key()
+    data = package(private, "0.1.1")
+    aioclient_mock.get(RELEASES, json=[release_json("0.1.1", data)])
+    aioclient_mock.get(DOWNLOAD.format(v="0.1.1"), content=data)
+    if looked_into:
+        aioclient_mock.get(SIG.format(v="0.1.1"), content=private.sign(manifest_of("0.1.1")))
+    hass.config.config_dir = str(tmp_path)
+    assert await async_setup_component(hass, "persistent_notification", {})
+    entry = MockConfigEntry(domain="panelos", data={"panel_id": PANEL, "device": {"model": "NSPanel Pro 120"}}, unique_id=PANEL, title="Test panel")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    keys_before = dict(mod("updates").RELEASE_KEYS)
+    mod("updates").RELEASE_KEYS["release"] = public
+    try:
+        panel = Sim(await hass_ws_client(hass))
+        await panel.subscribe()
+        await panel.report(**report())
+        page = Sim(await hass_ws_client(hass))
+        await page.call(type="panelos/page/update", action="check")
+        await hass.async_block_till_done()
+        assert (hass.data["panelos"]["updates"].data["releases"][0].get("manifest") is not None) is looked_into
+        state = hass.states.get(entity_id(hass))
+        assert state.state == "off"
+        assert "another panel model" in state.attributes["release_summary"]
+    finally:
+        mod("updates").RELEASE_KEYS.clear()
+        mod("updates").RELEASE_KEYS.update(keys_before)
 
 
 async def test_min_integration_and_rate_limit(hass, hass_ws_client, aioclient_mock, tmp_path):

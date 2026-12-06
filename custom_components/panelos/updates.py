@@ -72,7 +72,9 @@ from .update_keys import RELEASE_KEYS
 
 _LOGGER = logging.getLogger(__name__)
 
-GITHUB_REPO = "lauden-io/PanelOS"
+# the fork's releases (mefisto22/PanelOS, the NSPanel Pro 120 port), not lauden-io's: a panel of the 120 that still
+# reports itself as an 86 (PanelOS 0.1.0 of the port) is never offered one of the 86's packages
+GITHUB_REPO = "mefisto22/PanelOS"
 RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=20"
 DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/download/"
 CHECK_EVERY = timedelta(hours=6)
@@ -772,9 +774,13 @@ class Updates:
         if candidate.get("refused"):
             return candidate["refused"]
         rep = panel.update
+        model = pkg.panel_model((panel.entry.data.get("device") or {}).get("model"))
         if candidate.get("manifest"):
-            if reason := pkg.offer_reason(candidate["manifest"], self.installed(panel), self.integration):
+            if reason := pkg.offer_reason(candidate["manifest"], self.installed(panel), self.integration, model):
                 return reason
+        elif model != pkg.MODEL:
+            # a release not looked into yet: its package is the one named for pkg.MODEL (the 86)
+            return f"PanelOS {candidate['version']} is for another panel model ({pkg.MODEL})."
         if rep is None:
             return NO_UPDATES
         if candidate["source"] == "local" and rep.get("keys"):
