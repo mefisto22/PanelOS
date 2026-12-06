@@ -8,7 +8,7 @@
 // so every stroked Path here gets a box one stroke width larger to keep its coordinates exact.
 // Images are drawn at their exact size (the renderer scales without filtering). Coloured shapes are a
 // white mask (colorize = the colour) with a grey + alpha shading layer on top.
-import { Theme, Act, Clock, Words } from "theme.slint";
+import { Theme, Act, Clock, Words, Screen, EdgeRow } from "theme.slint";
 import { Icon, Glyph, PlayGlyph, GlowText, RollDigit, Dropdown, MenuHost, PageMenu, TapArea } from "widgets.slint";
 import { AlarmClock, AlarmEditor, AlarmSettings, AlarmRing, DialNight } from "alarm_menus.slint";
 import { WatchSettings } from "watch_menus.slint";
@@ -472,6 +472,14 @@ export component SynthScene inherits Rectangle {
     in property <bool> taps;               // 25.H4 / H5: the home background answers taps (sky: a shooting star, road: a car, a car: a shove)
     in property <float> pulse-t: -1;       // 25.T4: ms into the neon pulse running from the horizon to the front (600 ms), -1 none
     // the sky and the floor; during a crossfade (home page: day <-> night) the second pair on top
+    // a taller screen (the scene centred on it): the sky's top row and the floor's foot run on above and below
+    property <length> band: Screen.extra / 2 + 1px;
+    if Screen.extra > 0 && root.mix < 0.999: EdgeRow { first: true; x: 0; y: 1px - root.band; width: 480px; height: root.band; source: root.back; }
+    if Screen.extra > 0 && root.mix < 0.999: EdgeRow { x: 0; y: 479px; width: 480px; height: root.band; source: root.floor; }
+    if Screen.extra > 0 && root.mix > 0.001: EdgeRow { first: true; x: 0; y: 1px - root.band; width: 480px; height: root.band; source: root.back2; opacity: root.mix; }
+    if Screen.extra > 0 && root.mix > 0.001: EdgeRow { x: 0; y: 479px; width: 480px; height: root.band; source: root.floor2; opacity: root.mix; }
+    if Screen.extra > 0 && root.mix * root.mix3 > 0.001: EdgeRow { first: true; x: 0; y: 1px - root.band; width: 480px; height: root.band; source: root.back3; opacity: root.mix * root.mix3; }
+    if Screen.extra > 0 && root.mix * root.mix3 > 0.001: EdgeRow { x: 0; y: 479px; width: 480px; height: root.band; source: root.floor3; opacity: root.mix * root.mix3; }
     if root.mix < 0.999: Image { x: 0; y: 0; width: 480px; height: 330px; source: root.back; }
     if root.mix < 0.999: Image { x: 0; y: 330px; width: 480px; height: 150px; source: root.floor; }
     if root.mix > 0.001: Image { x: 0; y: 0; width: 480px; height: 330px; source: root.back2; opacity: root.mix; }
@@ -923,6 +931,152 @@ export component TimersPage inherits Rectangle {
         return sw-ent.armed ? 0 : sw-ent.calm ? Math.mod(now, period) : Math.mod(now - (1 - root.sk(ms)) * Math.mod(from, period), period);
     }
 
+
+    // ---------------------------------------------------------------- kitchen, hourglass, flip: one timer big, chips for the others
+    property <bool> themed: !root.ringing && root.mode == 1 && (root.theme == 1 || root.theme == 2 || root.theme == 4) && root.n >= 1;
+    property <length> chip-w: chip-m.preferred-width + 34px;
+    property <length> chip-area: root.funcs > 1 ? root.width - 32px : root.width - 32px - 56px;
+    property <int> chip-k: Math.max(1, Math.floor((root.chip-area + 8px) / (root.chip-w + 8px)));
+    property <int> chip-rows: root.n > 1 ? Math.ceil(root.n / root.chip-k) : 0;
+    property <length> vis: root.top + root.chip-rows * 38px;         // where the theme picture starts
+
+    property <int> lap-n: root.laps.length;
+    property <int> lap-last;
+    property <bool> lap-sliding;
+    property <duration> lap-t0;
+    init => { root.lap-last = root.laps.length; }
+    changed lap-n => { if root.lap-n > root.lap-last { root.lap-t0 = animation-tick(); root.lap-sliding = true; } root.lap-last = root.lap-n; }
+    Timer { interval: 200ms; running: root.lap-sliding; triggered => { root.lap-sliding = false; } }
+    property <length> lap-off: root.lap-sliding ? -34px * Math.pow(1 - clamp((animation-tick() - root.lap-t0) / 180ms, 0, 1), 3) : 0px;
+    // ---------------------------------------------------------------- the next-alarm line (#31: a snoozed ring shows first)
+    property <bool> snoozed: root.snooze-h >= 0;
+    // the plain look's entrance (25.T15): the line counts its minutes down from the full time (a day, or the next whole day
+    // above the time left) to the time left (M10, 420 ms, ease-out); the rows stay still
+    property <int> al-full: 1440 * Math.ceil((root.next-in + 1) / 1440);
+    property <int> al-in: al-ent.calm ? root.next-in : Math.round(root.al-full + (root.next-in - root.al-full) * root.ak(420));
+    property <string> next-line: root.snoozed ? "Snoozed · rings at " + AlarmClock.of(root.snooze-h)
+        : root.next-in >= 0 ? AlarmClock.of(root.next-h) + " · " + AlarmClock.when(root.al-in) : "No alarm on";
+    // a tap on a chip switches the alarm (the look's T10-T13 motion when it goes on); a hold opens the editor
+    function chip-toggle(i: int) {
+        if i < root.alarms.length && !root.alarms[i].on {
+            root.bell-t0 = animation-tick(); root.bell-shake = true; root.on-t0 = animation-tick(); root.on-i = i; root.on-anim = true;
+        }
+        Act.act("alarms.toggle", i);
+    }
+    // ---------------------------------------------------------------- alarm looks (spec 24): 4 24-hour dial
+    // midnight at the bottom, noon at the top, the night darker; the sleep arc from now to the next alarm in Signal with the
+    // sleep left in the middle; the alarms as markers (filled: on and due within 24 h, a ring: on, another day, faint: off);
+    // the now hand; under it the alarms as chips (a tap toggles)
+    // the time left: "8 h 58 min", or "12 min" under an hour
+    pure function left-text(m: int) -> string { m >= 60 ? Math.floor(m / 60) + " h " + Math.mod(m, 60) + " min" : m + " min" }
+    pure function dang(h: float) -> angle { (h / 24 * 360 + 180) * 1deg }
+    pure function dpx(h: float, r: float) -> float { 240 + r * Math.sin(root.dang(h)) }
+    pure function dpy(h: float, r: float) -> float { 216 - r * Math.cos(root.dang(h)) }
+    pure function darc(h1: float, h2: float) -> string {
+        "M " + root.dpx(h1, 112) + " " + root.dpy(h1, 112) + " A 112 112 0 " + (Math.mod(h2 - h1 + 24, 24) > 12 ? "1" : "0") + " 1 " + root.dpx(h2, 112) + " " + root.dpy(h2, 112)
+    }
+    property <float> arc-span: root.next-h >= 0 ? Math.mod(root.next-h - root.now-h + 24, 24) : 0;
+    property <float> arc-shown: root.arc-span;
+    animate arc-shown { duration: 400ms; easing: ease-in-out; }
+
+    // 3 clock radio (spec 24.7, 35.7): the body (a picture) centred in the free space between the tabs and the next-alarm line;
+    // the red LED time (a PM dot in 12-hour mode), AL1-AL3 lit for the presets that are on, three preset keys (a tap
+    // switches that alarm on or off, a hold of 500 ms opens it in the editor while its LED blinks twice; an empty slot is a
+    // "+" key for a new alarm: the radio handles three alarms), a 12H / 24H slide switch on the body
+    property <bool> radio-al: root.on-anim && root.on-i >= 0 && root.on-i < root.alarms.length && root.alarm-look == 3;
+    property <float> radio-h: root.radio-al ? root.alarms[root.on-i].hour : root.now-h;
+    property <int> radio-hh: Math.floor(root.radio-h + 0.0001);
+    property <int> radio-sh: Clock.h24 ? root.radio-hh : (Math.mod(root.radio-hh, 12) == 0 ? 12 : Math.mod(root.radio-hh, 12));
+    property <int> radio-mm: Math.mod(Math.floor(root.radio-h * 60 + 0.001), 60);
+    // the entrance (25.T15): the LED powers up, every segment (and AL1-AL3, PM) at 45 % for 80 ms, then the time; the
+    // preset LEDs of the alarms that are on light one after the other, 60 ms apart (each fading in as T12's). While the tab
+    // waits the LED is dark. radio-led: 0 dark, 1 the test, 2 the time.
+    property <int> radio-led: al-ent.armed ? 0 : al-ent.calm || al-ent.ent >= 80 ? 2 : 1;
+    property <color> radio-dim: #ff2d1a.mix(#2a0c09, 0.45);
+    pure function radio-key-at(k: int) -> float {
+        return 80 + 60 * ((k >= 1 && root.alarms.length > 0 && root.alarms[0].on ? 1 : 0) + (k >= 2 && root.alarms.length > 1 && root.alarms[1].on ? 1 : 0));
+    }
+
+    // 2 sunrise: the page is a sky with two hills; the next alarm big in the sky; half an hour before it the sky goes from
+    // night to dawn (by 60 %) and on to sunrise, the stars fade and the sun rises after the half (spec 24.6)
+    property <float> dawn: root.next-in >= 0 && root.next-in <= 30 ? clamp(1 - root.next-in / 30, 0, 1) : 0;
+    // the entrance (25.T15): the sky starts at night and brightens to the sky of now (500 ms, ease-out); the big time rolls
+    // up from 0:00 to the alarm (its digits rolling, M8), the hours as the time format writes them
+    property <float> dawn-in: root.dawn * root.ak(500);
+    property <bool> sky-bright: !Theme.dark || root.dawn-in > 0.78;
+    property <int> sun-hh: Math.floor(root.next-h + 0.0001);
+    property <int> sun-dh: Clock.h24 ? Math.mod(root.sun-hh, 24) : (Math.mod(root.sun-hh, 12) == 0 ? 12 : Math.mod(root.sun-hh, 12));
+    property <int> sun-v: Math.round((root.sun-dh * 60 + Math.mod(Math.round((root.next-h - root.sun-hh) * 60), 60)) * root.ak(500));
+    pure function sky3(i: int, k: float) -> color {
+        k < 0.6 ? root.sky-c(1, i).mix(root.sky-c(0, i), k / 0.6) : root.sky-c(2, i).mix(root.sky-c(1, i), (k - 0.6) / 0.4)
+    }
+    pure function sky-c(stage: int, i: int) -> color {
+        Theme.dark
+            ? (stage == 0 ? [#050b1c, #0f1c3c, #22335a][i] : stage == 1 ? [#2a2b5c, #b0517a, #ffa862][i] : [#5f8fcf, #f3b58a, #ffcf86][i])
+            : (stage == 0 ? [#cfd7e2, #dde3ea, #eef0f2][i] : stage == 1 ? [#d9cfe0, #f0d6d8, #fbe2c8][i] : [#cfe2f3, #f7e7cf, #ffd6a0][i])
+    }
+
+    // ---------------------------------------------------------------- alarms
+    property <bool> bell-shake;
+    property <duration> bell-t0;
+    // an alarm switched on (25.T10-T12): which one, when; for a second
+    property <bool> on-anim;
+    property <duration> on-t0;
+    property <int> on-i: -1;
+    Timer { interval: 1s; running: root.on-anim; triggered => { root.on-anim = false; } }
+    property <float> on-t: root.on-anim ? (animation-tick() - root.on-t0) / 1ms : 2000;
+    // the stopwatch reset (25.T6 flyback, 25.T9 anti-poisoning cycle) and a new lap (T6 drop, T7 push)
+    // The reset (only from a stopped stopwatch) is seen on the time at rest, -1 while it runs: a running stopwatch's time
+    // changes in every frame, and a handler watching it would ask for every next frame on every page while it runs.
+    property <float> sw-rest: root.watch-running ? -1 : root.watch;
+    property <float> sw-prev;
+    property <bool> flyback;
+    property <duration> fly-t0;
+    property <float> fly-from;
+    Timer { interval: 420ms; running: root.flyback; triggered => { root.flyback = false; } }
+    changed sw-rest => {
+        if root.sw-rest == 0 && root.sw-prev > 0 {
+            root.fly-from = root.sw-prev;
+            root.fly-t0 = animation-tick();
+            root.flyback = true;
+        }
+        if root.sw-rest >= 0 {
+            root.sw-prev = root.sw-rest;
+        }
+    }
+    property <float> fly-k: root.flyback ? 1 - Math.pow(1 - clamp((animation-tick() - root.fly-t0) / 400ms, 0, 1), 3) : 1;
+    property <int> lapn: root.laps.length;
+    property <int> lapn-last;
+    property <bool> lap-new;
+    property <duration> lapd-t0;
+    changed lapn => { if root.lapn > root.lapn-last { root.lapd-t0 = animation-tick(); root.lap-new = true; } root.lapn-last = root.lapn; }
+    Timer { interval: 520ms; running: root.lap-new; triggered => { root.lap-new = false; } }
+    property <float> lap-t: root.lap-new ? (animation-tick() - root.lapd-t0) / 1ms : 1000;
+    Timer { interval: 300ms; running: root.bell-shake; triggered => { root.bell-shake = false; } }
+
+    // ---------------------------------------------------------------- stopwatch looks (spec 24): 1 chronograph, 2 timing tower
+    // (the tabs, the page dots and the bottom controls stay where the plain look has them)
+    // a difference with two decimals ("1.40")
+    pure function d2(x: float) -> string { Math.floor(Math.round(Math.abs(x) * 100) / 100) + "." + root.two(Math.mod(Math.round(Math.abs(x) * 100), 100)) }
+    pure function lapfmt(t: float) -> string { Math.floor(t / 60) + ":" + root.two(Math.mod(Math.floor(t), 60)) + "." + root.two(Math.mod(Math.floor(t * 100), 100)) }
+    property <color> sw-faint: TFg.c.with-alpha(0.55);
+    // 1 chronograph: the dial (a picture), the 30-minute counter's hand, the digital window, the sweep hand (Signal, with a tail
+    // and a counterweight, every frame), the laps as small triangles outside the dial (the newest Signal)
+    // (#87) with laps the dial slides left (300 ms) and the lap list stands at its right: newest on top, every lap scrolls into view
+    property <float> chrono-k: root.laps.length > 0 ? 1 : 0;
+    animate chrono-k { duration: 300ms; easing: ease-out; }
+    // 2 timing tower: the lap and its running time, the total and a delta chip against the best lap (green while faster,
+    // Signal once slower), the last five laps (the best in purple)
+    property <float> lap-now: max(0, root.watch - root.lap-at);
+
+    // 3 LCD sports watch: a resin body with its printed pusher labels and a grey-green LCD with segment digits (ghosts at
+    // 7 %), the last lap below, CHR / LAP / ▶ RUN; a tap on the LCD lights it teal for 3 s
+    property <bool> lcd-glow;
+    Timer { interval: 3s; running: root.lcd-glow; triggered => { root.lcd-glow = false; } }
+    property <float> lcd-k: root.lcd-glow ? 1 : 0;
+    animate lcd-k { duration: root.lcd-glow ? 60ms : 1000ms; easing: ease-out; }
+    // the part drawn for 480 x 480: centred on a taller screen (theme.slint, Screen)
+    stage := Rectangle { y: Screen.extra / 2; width: root.width; height: 480px;
     // ---------------------------------------------------------------- timers, plain
     if !root.ringing && root.mode == 1 && root.theme == 0 && root.n == 1: one := Rectangle {
         property <TimerItem> t: root.timers[0];
@@ -977,17 +1131,9 @@ export component TimersPage inherits Rectangle {
             }
         }
     }
-
-    // ---------------------------------------------------------------- kitchen, hourglass, flip: one timer big, chips for the others
-    property <bool> themed: !root.ringing && root.mode == 1 && (root.theme == 1 || root.theme == 2 || root.theme == 4) && root.n >= 1;
     // the chips list every timer (34.7), equally wide, wrapping onto more rows when they do not fit; without tabs the round +
     // keeps the row's right end
     chip-m := Text { visible: false; text: "0:00:00"; font-size: 13px; font-weight: 600; }
-    property <length> chip-w: chip-m.preferred-width + 34px;
-    property <length> chip-area: root.funcs > 1 ? root.width - 32px : root.width - 32px - 56px;
-    property <int> chip-k: Math.max(1, Math.floor((root.chip-area + 8px) / (root.chip-w + 8px)));
-    property <int> chip-rows: root.n > 1 ? Math.ceil(root.n / root.chip-k) : 0;
-    property <length> vis: root.top + root.chip-rows * 38px;         // where the theme picture starts
     if root.themed && root.n > 1: Rectangle {
         x: 16px; y: root.top; width: root.chip-area; height: root.chip-rows * 38px;
         for t[i] in root.timers: Rectangle {
@@ -1317,45 +1463,6 @@ export component TimersPage inherits Rectangle {
             Icon { width: parent.width; height: parent.height; text: "\u{F0415}"; font-size: 26px; color: root.synth-quick ? #ffffff : TFg.c.with-alpha(0.80); }
             TouchArea { clicked => { Act.act("timers.new", ""); } } }
     }
-
-    property <int> lap-n: root.laps.length;
-    property <int> lap-last;
-    property <bool> lap-sliding;
-    property <duration> lap-t0;
-    init => { root.lap-last = root.laps.length; }
-    changed lap-n => { if root.lap-n > root.lap-last { root.lap-t0 = animation-tick(); root.lap-sliding = true; } root.lap-last = root.lap-n; }
-    Timer { interval: 200ms; running: root.lap-sliding; triggered => { root.lap-sliding = false; } }
-    property <length> lap-off: root.lap-sliding ? -34px * Math.pow(1 - clamp((animation-tick() - root.lap-t0) / 180ms, 0, 1), 3) : 0px;
-    // ---------------------------------------------------------------- the next-alarm line (#31: a snoozed ring shows first)
-    property <bool> snoozed: root.snooze-h >= 0;
-    // the plain look's entrance (25.T15): the line counts its minutes down from the full time (a day, or the next whole day
-    // above the time left) to the time left (M10, 420 ms, ease-out); the rows stay still
-    property <int> al-full: 1440 * Math.ceil((root.next-in + 1) / 1440);
-    property <int> al-in: al-ent.calm ? root.next-in : Math.round(root.al-full + (root.next-in - root.al-full) * root.ak(420));
-    property <string> next-line: root.snoozed ? "Snoozed · rings at " + AlarmClock.of(root.snooze-h)
-        : root.next-in >= 0 ? AlarmClock.of(root.next-h) + " · " + AlarmClock.when(root.al-in) : "No alarm on";
-    // a tap on a chip switches the alarm (the look's T10-T13 motion when it goes on); a hold opens the editor
-    function chip-toggle(i: int) {
-        if i < root.alarms.length && !root.alarms[i].on {
-            root.bell-t0 = animation-tick(); root.bell-shake = true; root.on-t0 = animation-tick(); root.on-i = i; root.on-anim = true;
-        }
-        Act.act("alarms.toggle", i);
-    }
-    // ---------------------------------------------------------------- alarm looks (spec 24): 4 24-hour dial
-    // midnight at the bottom, noon at the top, the night darker; the sleep arc from now to the next alarm in Signal with the
-    // sleep left in the middle; the alarms as markers (filled: on and due within 24 h, a ring: on, another day, faint: off);
-    // the now hand; under it the alarms as chips (a tap toggles)
-    // the time left: "8 h 58 min", or "12 min" under an hour
-    pure function left-text(m: int) -> string { m >= 60 ? Math.floor(m / 60) + " h " + Math.mod(m, 60) + " min" : m + " min" }
-    pure function dang(h: float) -> angle { (h / 24 * 360 + 180) * 1deg }
-    pure function dpx(h: float, r: float) -> float { 240 + r * Math.sin(root.dang(h)) }
-    pure function dpy(h: float, r: float) -> float { 216 - r * Math.cos(root.dang(h)) }
-    pure function darc(h1: float, h2: float) -> string {
-        "M " + root.dpx(h1, 112) + " " + root.dpy(h1, 112) + " A 112 112 0 " + (Math.mod(h2 - h1 + 24, 24) > 12 ? "1" : "0") + " 1 " + root.dpx(h2, 112) + " " + root.dpy(h2, 112)
-    }
-    property <float> arc-span: root.next-h >= 0 ? Math.mod(root.next-h - root.now-h + 24, 24) : 0;
-    property <float> arc-shown: root.arc-span;
-    animate arc-shown { duration: 400ms; easing: ease-in-out; }
     if !root.ringing && root.mode == 0 && root.alarm-look == 4: dial := Rectangle {
         // the entrance (25.T15): the sleep arc draws from now to the next alarm (as 25.T13, 400 ms) while the time left
         // counts up with it (M10)
@@ -1399,24 +1506,6 @@ export component TimersPage inherits Rectangle {
         // the alarms as chips
         AlarmChips { x: 16px; y: 358px; width: root.width - 32px; height: 90px; alarms: root.alarms; fill: TFg.c.with-alpha(0.08); ink: TFg.c; fade-to: Theme.background;
             toggled(i) => { root.chip-toggle(i); } edit(i) => { Act.act("alarms.edit", i); } }
-    }
-
-    // 3 clock radio (spec 24.7, 35.7): the body (a picture) centred in the free space between the tabs and the next-alarm line;
-    // the red LED time (a PM dot in 12-hour mode), AL1-AL3 lit for the presets that are on, three preset keys (a tap
-    // switches that alarm on or off, a hold of 500 ms opens it in the editor while its LED blinks twice; an empty slot is a
-    // "+" key for a new alarm: the radio handles three alarms), a 12H / 24H slide switch on the body
-    property <bool> radio-al: root.on-anim && root.on-i >= 0 && root.on-i < root.alarms.length && root.alarm-look == 3;
-    property <float> radio-h: root.radio-al ? root.alarms[root.on-i].hour : root.now-h;
-    property <int> radio-hh: Math.floor(root.radio-h + 0.0001);
-    property <int> radio-sh: Clock.h24 ? root.radio-hh : (Math.mod(root.radio-hh, 12) == 0 ? 12 : Math.mod(root.radio-hh, 12));
-    property <int> radio-mm: Math.mod(Math.floor(root.radio-h * 60 + 0.001), 60);
-    // the entrance (25.T15): the LED powers up, every segment (and AL1-AL3, PM) at 45 % for 80 ms, then the time; the
-    // preset LEDs of the alarms that are on light one after the other, 60 ms apart (each fading in as T12's). While the tab
-    // waits the LED is dark. radio-led: 0 dark, 1 the test, 2 the time.
-    property <int> radio-led: al-ent.armed ? 0 : al-ent.calm || al-ent.ent >= 80 ? 2 : 1;
-    property <color> radio-dim: #ff2d1a.mix(#2a0c09, 0.45);
-    pure function radio-key-at(k: int) -> float {
-        return 80 + 60 * ((k >= 1 && root.alarms.length > 0 && root.alarms[0].on ? 1 : 0) + (k >= 2 && root.alarms.length > 1 && root.alarms[1].on ? 1 : 0));
     }
     if !root.ringing && root.mode == 0 && root.alarm-look == 3: radio := Rectangle {
         property <length> ry: root.top - 10px + Math.max(0px, (404px - (root.top - 10px) - 236px) / 2);
@@ -1513,25 +1602,6 @@ export component TimersPage inherits Rectangle {
                 color: TFg.c.with-alpha(0.55); vertical-alignment: center; }
         }
     }
-
-    // 2 sunrise: the page is a sky with two hills; the next alarm big in the sky; half an hour before it the sky goes from
-    // night to dawn (by 60 %) and on to sunrise, the stars fade and the sun rises after the half (spec 24.6)
-    property <float> dawn: root.next-in >= 0 && root.next-in <= 30 ? clamp(1 - root.next-in / 30, 0, 1) : 0;
-    // the entrance (25.T15): the sky starts at night and brightens to the sky of now (500 ms, ease-out); the big time rolls
-    // up from 0:00 to the alarm (its digits rolling, M8), the hours as the time format writes them
-    property <float> dawn-in: root.dawn * root.ak(500);
-    property <bool> sky-bright: !Theme.dark || root.dawn-in > 0.78;
-    property <int> sun-hh: Math.floor(root.next-h + 0.0001);
-    property <int> sun-dh: Clock.h24 ? Math.mod(root.sun-hh, 24) : (Math.mod(root.sun-hh, 12) == 0 ? 12 : Math.mod(root.sun-hh, 12));
-    property <int> sun-v: Math.round((root.sun-dh * 60 + Math.mod(Math.round((root.next-h - root.sun-hh) * 60), 60)) * root.ak(500));
-    pure function sky3(i: int, k: float) -> color {
-        k < 0.6 ? root.sky-c(1, i).mix(root.sky-c(0, i), k / 0.6) : root.sky-c(2, i).mix(root.sky-c(1, i), (k - 0.6) / 0.4)
-    }
-    pure function sky-c(stage: int, i: int) -> color {
-        Theme.dark
-            ? (stage == 0 ? [#050b1c, #0f1c3c, #22335a][i] : stage == 1 ? [#2a2b5c, #b0517a, #ffa862][i] : [#5f8fcf, #f3b58a, #ffcf86][i])
-            : (stage == 0 ? [#cfd7e2, #dde3ea, #eef0f2][i] : stage == 1 ? [#d9cfe0, #f0d6d8, #fbe2c8][i] : [#cfe2f3, #f7e7cf, #ffd6a0][i])
-    }
     if !root.ringing && root.mode == 0 && root.alarm-look == 2: sky := Rectangle {
         property <color> fg: root.sky-bright ? #101114 : #F5F3EE;
         property <color> faint: root.sky-bright ? #10111499 : #F5F3EEa6;
@@ -1591,44 +1661,6 @@ export component TimersPage inherits Rectangle {
         AlarmChips { x: 16px; y: 352px; width: root.width - 32px; height: 96px; alarms: root.alarms; fill: TFg.c.with-alpha(0.08); ink: TFg.c; fade-to: Theme.background;
             toggled(i) => { root.chip-toggle(i); } edit(i) => { Act.act("alarms.edit", i); } }
     }
-
-    // ---------------------------------------------------------------- alarms
-    property <bool> bell-shake;
-    property <duration> bell-t0;
-    // an alarm switched on (25.T10-T12): which one, when; for a second
-    property <bool> on-anim;
-    property <duration> on-t0;
-    property <int> on-i: -1;
-    Timer { interval: 1s; running: root.on-anim; triggered => { root.on-anim = false; } }
-    property <float> on-t: root.on-anim ? (animation-tick() - root.on-t0) / 1ms : 2000;
-    // the stopwatch reset (25.T6 flyback, 25.T9 anti-poisoning cycle) and a new lap (T6 drop, T7 push)
-    // The reset (only from a stopped stopwatch) is seen on the time at rest, -1 while it runs: a running stopwatch's time
-    // changes in every frame, and a handler watching it would ask for every next frame on every page while it runs.
-    property <float> sw-rest: root.watch-running ? -1 : root.watch;
-    property <float> sw-prev;
-    property <bool> flyback;
-    property <duration> fly-t0;
-    property <float> fly-from;
-    Timer { interval: 420ms; running: root.flyback; triggered => { root.flyback = false; } }
-    changed sw-rest => {
-        if root.sw-rest == 0 && root.sw-prev > 0 {
-            root.fly-from = root.sw-prev;
-            root.fly-t0 = animation-tick();
-            root.flyback = true;
-        }
-        if root.sw-rest >= 0 {
-            root.sw-prev = root.sw-rest;
-        }
-    }
-    property <float> fly-k: root.flyback ? 1 - Math.pow(1 - clamp((animation-tick() - root.fly-t0) / 400ms, 0, 1), 3) : 1;
-    property <int> lapn: root.laps.length;
-    property <int> lapn-last;
-    property <bool> lap-new;
-    property <duration> lapd-t0;
-    changed lapn => { if root.lapn > root.lapn-last { root.lapd-t0 = animation-tick(); root.lap-new = true; } root.lapn-last = root.lapn; }
-    Timer { interval: 520ms; running: root.lap-new; triggered => { root.lap-new = false; } }
-    property <float> lap-t: root.lap-new ? (animation-tick() - root.lapd-t0) / 1ms : 1000;
-    Timer { interval: 300ms; running: root.bell-shake; triggered => { root.bell-shake = false; } }
     if !root.ringing && root.mode == 0: Rectangle {
         // (the clock radio fills this corner: no + there)
         Rectangle { visible: root.alarm-look != 3; x: root.width - 20px - 44px; y: root.top; width: 44px; height: 44px; border-radius: 22px; border-width: 1.5px; border-color: TFg.c.with-alpha(0.30);
@@ -1674,18 +1706,6 @@ export component TimersPage inherits Rectangle {
         if root.alarms.length * 78px > 448px - root.top - 56px: Rectangle { x: 0; y: 448px - 34px; width: root.width; height: 34px;
             background: @linear-gradient(180deg, Theme.background.with-alpha(0) 0%, Theme.background 100%); }
     }
-
-    // ---------------------------------------------------------------- stopwatch looks (spec 24): 1 chronograph, 2 timing tower
-    // (the tabs, the page dots and the bottom controls stay where the plain look has them)
-    // a difference with two decimals ("1.40")
-    pure function d2(x: float) -> string { Math.floor(Math.round(Math.abs(x) * 100) / 100) + "." + root.two(Math.mod(Math.round(Math.abs(x) * 100), 100)) }
-    pure function lapfmt(t: float) -> string { Math.floor(t / 60) + ":" + root.two(Math.mod(Math.floor(t), 60)) + "." + root.two(Math.mod(Math.floor(t * 100), 100)) }
-    property <color> sw-faint: TFg.c.with-alpha(0.55);
-    // 1 chronograph: the dial (a picture), the 30-minute counter's hand, the digital window, the sweep hand (Signal, with a tail
-    // and a counterweight, every frame), the laps as small triangles outside the dial (the newest Signal)
-    // (#87) with laps the dial slides left (300 ms) and the lap list stands at its right: newest on top, every lap scrolls into view
-    property <float> chrono-k: root.laps.length > 0 ? 1 : 0;
-    animate chrono-k { duration: 300ms; easing: ease-out; }
     if !root.ringing && root.mode == 2 && root.sw-look == 1 && root.chrono-k > 0.001: Flickable {
         x: 288px + 40px * (1 - root.chrono-k); y: 100px; width: 176px; height: 252px; opacity: root.chrono-k;
         content-height: Math.max(self.height, root.laps.length * 36px);
@@ -1734,9 +1754,6 @@ export component TimersPage inherits Rectangle {
         Rectangle { x: 233px; y: 219px; width: 14px; height: 14px; border-radius: 7px; background: TFg.c; }
         Rectangle { x: 237.4px; y: 223.4px; width: 5.2px; height: 5.2px; border-radius: 2.6px; background: #FF4A1C; }
     }
-    // 2 timing tower: the lap and its running time, the total and a delta chip against the best lap (green while faster,
-    // Signal once slower), the last five laps (the best in purple)
-    property <float> lap-now: max(0, root.watch - root.lap-at);
     if !root.ringing && root.mode == 2 && root.sw-look == 2: tower := Rectangle {
         property <color> green: Theme.dark ? #3ddc84 : #13804a;
         property <color> red: Theme.dark ? #ff7a55 : #c8320c;
@@ -1784,13 +1801,6 @@ export component TimersPage inherits Rectangle {
         }
         }
     }
-
-    // 3 LCD sports watch: a resin body with its printed pusher labels and a grey-green LCD with segment digits (ghosts at
-    // 7 %), the last lap below, CHR / LAP / ▶ RUN; a tap on the LCD lights it teal for 3 s
-    property <bool> lcd-glow;
-    Timer { interval: 3s; running: root.lcd-glow; triggered => { root.lcd-glow = false; } }
-    property <float> lcd-k: root.lcd-glow ? 1 : 0;
-    animate lcd-k { duration: root.lcd-glow ? 60ms : 1000ms; easing: ease-out; }
     if !root.ringing && root.mode == 2 && root.sw-look == 3: lcdw := Rectangle {
         property <color> body: Theme.dark ? #1b1c20 : #ece9e2;
         property <color> bevel: Theme.dark ? #2b2c31 : #d6d2c8;
@@ -1975,6 +1985,7 @@ export component TimersPage inherits Rectangle {
     }
 
     // ---------------------------------------------------------------- another timer (the quick starts): the round + (34.7)
+    }
     // plain and synthwave while one or two run (three have a "+" cell in their grid, four or more fill it); kitchen, hourglass
     // and flip whenever timers run
     if !root.ringing && root.mode == 1 && root.n >= 1 && (root.n < 3 || root.theme == 1 || root.theme == 2 || root.theme == 4) && !root.quick: Rectangle {
@@ -2005,6 +2016,8 @@ export component TimersPage inherits Rectangle {
         }
     }
 
+    // the part drawn for 480 x 480: centred on a taller screen (theme.slint, Screen)
+    ringstage := Rectangle { y: Screen.extra / 2; width: root.width; height: 480px;
     // T1: the ring bursts into 8 dots flying out from where the one big ring was (300 ms)
     if root.pre-ring && root.ring-theme == 0: Rectangle {
         property <float> k: clamp(root.ring-t / 300, 0, 1);
@@ -2024,6 +2037,8 @@ export component TimersPage inherits Rectangle {
         look: root.alarm-look; time: root.ring-time; hour: root.ring-h >= 0 ? root.ring-h : root.now-h; label: root.ring-label; line: root.ring-line;
         pulse: root.pulse; tint: root.ring-tint; now-h: root.now-h; sunrise-h: root.sunrise-h; sunset-h: root.sunset-h;
     }
+    // (a taller screen: the ring's colour above and below the square)
+    if root.ring-shown && !(root.ring-alarm && root.alarm-look > 0): Rectangle { y: -Screen.extra / 2; height: Screen.height; background: root.ring-tint.mix(#000000, 0.22); }
     if root.ring-shown && !(root.ring-alarm && root.alarm-look > 0): Rectangle {
         background: @radial-gradient(circle, root.ring-tint.mix(#000000, 0.55 + 0.25 * root.pulse) 0%, root.ring-tint.mix(#000000, 0.22) 100%);
         if !root.ring-alarm: Rectangle { x: (root.width - 112px) / 2; y: 70px; width: 112px; height: 112px; border-radius: 56px; background: #ffffff26;
@@ -2041,6 +2056,7 @@ export component TimersPage inherits Rectangle {
         Rectangle { x: (root.width - 140px) / 2; y: 392px; width: 140px; height: 44px; border-radius: 22px; background: #ffffff2e;
             Text { width: parent.width; height: parent.height; text: root.ring-alarm ? "Snooze 9 min" : "+1 min"; font-size: 16px; font-weight: 600; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; } }
     }
+    }
 
     // ---------------------------------------------------------------- the timers tab's menus (spec 34): one timer's menu, the
     // new timer and the page's settings, each an object of the timer look (MenuHost places it, dims the page and closes it on
@@ -2057,8 +2073,8 @@ export component TimersPage inherits Rectangle {
         : root.n > 3 && root.at(3) == root.sheet ? 3 : -1;
     property <length> st-cx-live: root.st-cell < 0 ? 240px : root.n == 2 ? (root.theme == 3 ? 22px + root.st-cell * 230px + 103px : 28px + root.st-cell * 224px + 100px)
         : 20px + Math.mod(root.st-cell, 2) * 224px + 108px;
-    property <length> st-cy-live: root.st-cell < 0 ? 258px : root.n == 2 ? root.top + (root.theme == 3 ? 12px + 95px : 6px + 100px)
-        : root.top + Math.floor(root.st-cell / 2) * 176px + 84px;
+    property <length> st-cy-live: Screen.extra / 2 + (root.st-cell < 0 ? 258px : root.n == 2 ? root.top + (root.theme == 3 ? 12px + 95px : 6px + 100px)
+        : root.top + Math.floor(root.st-cell / 2) * 176px + 84px);
     property <length> st-cx: root.sheet >= 0 ? root.st-cx-live : root.st-cx-kept;
     property <length> st-cy: root.sheet >= 0 ? root.st-cy-live : root.st-cy-kept;
     property <length> st-cx-kept;

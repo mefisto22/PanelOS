@@ -6,7 +6,7 @@
 // the button: the funky looks are for info and warnings only. The active status screens (and the critical alert once
 // it is held) stand above the notifications in every look, in their own colour: a tap opens the status screen again;
 // "Clear all" and Dismiss leave them (they go when their state ends).
-import { Theme, Act, Words, Clock } from "theme.slint";
+import { Theme, Act, Words, Clock, Screen, EdgeFill } from "theme.slint";
 import { Icon, GlowText, Crawl, Dropdown, Segmented, TextButton, MenuHost, PageMenu, TapArea } from "widgets.slint";
 
 // A mark written on the big fridge note (Dismiss, OK or one of the notification's own buttons): its picture, turned with
@@ -587,6 +587,11 @@ export component InfoPage inherits Rectangle {
                     horizontal-alignment: center; wrap: word-wrap; overflow: elide; } } } }
 
     // ---------------------------------------------------------------- looks
+    // a taller screen: the fridge door and the pager's desk run on above and below the square
+    if root.look == 1 && Screen.extra > 0: EdgeFill { source: root.fridge-door; }
+    if root.look == 2 && Screen.extra > 0: EdgeFill { x: root.buzz; source: root.pager-body; }
+    // the part drawn for 480 x 480: centred on a taller screen (theme.slint, Screen)
+    stage := Rectangle { y: Screen.extra / 2; width: root.width; height: 480px;
     if root.look == 1: FridgeLook { notes: root.notes; statuses: root.statuses; open: root.card; n: root.card-note; door: root.fridge-door; empty: root.fridge-empty;
         scroll: root.scroll; arrive-t: root.arrive-t; }
     if root.look == 2: PagerLook { x: root.buzz; notes: root.notes; statuses: root.statuses; open: root.card; n: root.card-note; index: root.card-index;
@@ -601,6 +606,7 @@ export component InfoPage inherits Rectangle {
             else { root.lcd-ok(); }
         }
         menu-line(i) => { root.lcd-cur = i; root.lcd-ok(); } }
+    }
     if root.look == 3: NewsLook { live: root.live; notes: root.notes; statuses: root.statuses; open: root.card; n: root.card-note; clock: NoteTime.text(root.minute, 2);
         ticker: root.news-ticker;
         ticker-epoch: root.news-epoch; empty: root.news-empty; arrive-t: root.arrive-t; }

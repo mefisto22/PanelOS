@@ -28,8 +28,28 @@ use crate::auth::{Auth, TokenError};
 
 pub const BUNDLE_ROOT: &str = "/opt/panelos-web";
 const HELPER: &str = "/usr/bin/panelos-web";
-pub const WIDTH: u32 = 480;
-pub const HEIGHT: u32 = 480;
+/// The web view's size in pixels: the display's own (480 x 480 on the square panel; 750 x 1334 on the NSPanel Pro
+/// 120). The page is still laid out as at 480 px wide: the zoom and the touches are scaled by the UI's scale, so the
+/// picture fills the screen sharp and undistorted. Set once at start (set_screen), before the helper first runs.
+static SIZE: std::sync::OnceLock<(u32, u32, f32)> = std::sync::OnceLock::new();
+
+pub fn set_screen(width: u32, height: u32, scale: f32) {
+    let _ = SIZE.set((width, height, scale));
+}
+
+fn size() -> (u32, u32) {
+    SIZE.get().map(|s| (s.0, s.1)).unwrap_or((480, 480))
+}
+
+fn scale() -> f32 {
+    SIZE.get().map(|s| s.2).unwrap_or(1.0)
+}
+
+/// The helper's ZOOM for a page size in percent (100 = as in a browser at 480 px wide).
+fn zoom_for(percent: u32) -> u32 {
+    let p = if percent == 0 { 100 } else { percent };
+    (p as f32 * scale()).round() as u32
+}
 
 /// A dashboard shown over Assistant mode keeps the web view this long after it went: a show that comes again soon
 /// (an automation that shows it at every ring or motion) finds the page loaded instead of loading it all again.
@@ -236,7 +256,7 @@ impl WebView {
         }
         s.zoom = percent;
         if let Some(stream) = s.stream.as_mut() {
-            let _ = writeln!(stream, "ZOOM {percent}");
+            let _ = writeln!(stream, "ZOOM {}", zoom_for(percent));
         }
     }
 
@@ -251,14 +271,16 @@ impl WebView {
 
     /// Touch in screen coordinates: kind 'd' (down), 'm' (move), 'u' (up).
     pub fn touch(&self, kind: char, x: f32, y: f32) {
-        self.send(&format!("TOUCH {kind} {} {}", x.round() as i32, y.round() as i32));
+        let k = scale();
+        self.send(&format!("TOUCH {kind} {} {}", (x * k).round() as i32, (y * k).round() as i32));
     }
 
     /// Asks whether what lies under a screen point is scrolled to its top
     /// (for pull to refresh); the answer comes as `at_top`.
     pub fn check_top(&self, x: f32, y: f32) {
         self.top.store(-1, Ordering::Relaxed);
-        self.send(&format!("ATTOP {} {}", x.round() as i32, y.round() as i32));
+        let k = scale();
+        self.send(&format!("ATTOP {} {}", (x * k).round() as i32, (y * k).round() as i32));
     }
 
     /// The answer to the last `check_top`, once it is there.
@@ -321,7 +343,8 @@ impl WebView {
         let tz = crate::timezone::rule();
         self.shared.lock().unwrap().tz = tz.clone();
         let mut cmd = Command::new("/usr/sbin/chroot");
-        cmd.args([BUNDLE_ROOT, HELPER, "--fd", "3", "--size", &format!("{WIDTH}x{HEIGHT}"), "--data", "/data"])
+        let (width, height) = size();
+        cmd.args([BUNDLE_ROOT, HELPER, "--fd", "3", "--size", &format!("{width}x{height}"), "--data", "/data"])
             .env_clear()
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .env("HOME", "/data")
@@ -381,7 +404,8 @@ impl WebView {
         };
         let (w, h): (usize, usize) = (w.parse().unwrap_or(0), h.parse().unwrap_or(0));
         let fd = fd.ok_or_else(|| std::io::Error::other("no shared memory"))?;
-        if w != WIDTH as usize || h != HEIGHT as usize {
+        let (width, height) = size();
+        if w != width as usize || h != height as usize {
             return Err(std::io::Error::other(format!("frame size {w}x{h}")));
         }
         let frame_bytes = w * h * 4;
@@ -394,7 +418,7 @@ impl WebView {
         if let Some(buffers) = SCANOUT.get() {
             let fds: Vec<RawFd> = buffers.iter().map(|(fd, _)| fd.as_raw_fd()).collect();
             let pitch = buffers.first().map(|(_, p)| *p).unwrap_or(0);
-            send_with_fds(stream.as_raw_fd(), &format!("BUFS {} {WIDTH} {HEIGHT} {pitch}\n", fds.len()), &fds)?;
+            send_with_fds(stream.as_raw_fd(), &format!("BUFS {} {width} {height} {pitch}\n", fds.len()), &fds)?;
         }
 
         {
@@ -403,8 +427,8 @@ impl WebView {
             if !s.skip.is_empty() {
                 writeln!(writer, "{}", skip_line(&s.skip))?;
             }
-            if s.zoom != 0 && s.zoom != 100 {
-                writeln!(writer, "ZOOM {}", s.zoom)?;
+            if zoom_for(s.zoom) != 100 {
+                writeln!(writer, "ZOOM {}", zoom_for(s.zoom))?;
             }
             if !s.page.url.is_empty() {
                 send_page(&mut writer, &s.page)?;
@@ -431,7 +455,7 @@ impl WebView {
                     let mut num = || parts.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
                     let (n, produced, readback) = (num(), num(), num());
                     let slot = (n % 2) as usize * frame_bytes;
-                    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(WIDTH, HEIGHT);
+                    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);
                     buffer.make_mut_bytes().copy_from_slice(&shm.bytes()[slot..slot + frame_bytes]);
                     on_frame(buffer, crate::webstats::frame_copied(produced, readback));
                 }

@@ -3,7 +3,7 @@
 // grid 1 = 4 × 4 with icon-only and wide cards mixed, set in the integration), 1 mixing desk, 2 flight deck.
 // Texts the app fills in: title, mood (a line: all off / some on / all on), placard (flight deck, may name the panel's
 // room), state words, the deck's group frames.
-import { Theme, Act } from "theme.slint";
+import { Theme, Act, Screen, EdgeFill } from "theme.slint";
 import { Icon, Dropdown, MenuHost, PageMenu, Jelly, Toggle, TouchSlider, TextButton, TapArea } from "widgets.slint";
 
 export struct QuickTile {
@@ -755,7 +755,8 @@ export component QuickPage inherits Rectangle {
         for t[i] in root.tiles: tile := Rectangle {
             property <bool> wide: root.grid == 0 || t.w >= 2;
             x: root.grid == 0 ? 20px + mod(i, 2) * 226px : 20px + t.col * 113px;
-            y: root.grid == 0 ? 86px + floor(i / 2) * 88px : 86px + t.row * 88px;
+            // a taller screen: the rows spread out and the block sits lower (Screen.extra)
+            y: Screen.extra * 0.1 + (root.grid == 0 ? 86px + floor(i / 2) * (88px + Screen.extra * 0.12) : 86px + t.row * (88px + Screen.extra * 0.12));
             width: self.wide ? 214px : 101px; height: 80px; border-radius: 16px;
             background: t.gone ? Theme.text.with-alpha(0.04) : t.on ? t.tint.with-alpha(Theme.dark ? 0.26 : 0.20) : Theme.text.with-alpha(0.07);
             animate background { duration: 120ms; easing: ease-out; }
@@ -800,15 +801,22 @@ export component QuickPage inherits Rectangle {
             if t.dim && t.on && !t.gone: LevelBar { x: tile.wide ? 66px : 16px; y: parent.height - (tile.wide ? 14px : 6px); width: parent.width - (tile.wide ? 80px : 32px);
                 value: t.value; tint: t.tint; }
         }
-        if root.mood != "": Text { x: 20px; y: 438px; width: parent.width - 40px; height: 18px; text: root.mood; font-size: 13px; color: Theme.muted;
+        if root.mood != "": Text { x: 20px; y: 438px + Screen.extra * 0.9; width: parent.width - 40px; height: 18px; text: root.mood; font-size: 13px; color: Theme.muted;
             horizontal-alignment: center; overflow: elide; }
     }
 
+    // a taller screen: the desk's and the deck's metal above and below the square
+    // (the desk's own edge rows carry its strips' marks: a plain gradient in its colours instead)
+    if root.look == 1 && Screen.extra > 0: Rectangle { background: @linear-gradient(180deg, #2d2e2f 0%, #272829 100%); }
+    if root.look == 2 && Screen.extra > 0: EdgeFill { source: root.deck-panel; }
+    // the part drawn for 480 x 480: centred on a taller screen (theme.slint, Screen)
+    stage := Rectangle { y: Screen.extra / 2; width: root.width; height: 480px;
     // ------------------------------------------------------------------ 1 mixing desk
     if root.look == 1: desk := Rectangle {
         Image { x: 0; y: 0; width: 480px; height: 480px; source: root.mixer-panel; }
-        Text { x: 20px; y: 46px; width: 300px; height: 28px; text: root.title; font-size: 18px; font-weight: 700; color: #e9ecef; vertical-alignment: center; overflow: elide; }
-        Text { x: parent.width - 160px; y: 46px; width: 140px; height: 28px; text: root.mood; font-size: 12px; color: #adb5bd; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+        // the title line stays at the screen's top (above the centred square on a taller screen)
+        Text { x: 20px; y: 46px - Screen.extra / 2; width: 300px; height: 28px; text: root.title; font-size: 18px; font-weight: 700; color: #e9ecef; vertical-alignment: center; overflow: elide; }
+        Text { x: parent.width - 160px; y: 46px - Screen.extra / 2; width: 140px; height: 28px; text: root.mood; font-size: 12px; color: #adb5bd; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
         // the channels sit in the middle; with few of them the strips get wider steps (up to 84 px; 8 fill the desk)
         property <int> nt: max(1, root.tiles.length);
         property <length> pitch: min(84px, 448px / desk.nt);
@@ -1007,6 +1015,7 @@ export component QuickPage inherits Rectangle {
         }
         Text { x: 40px; y: 438px; width: 400px; height: 16px; text: root.placard; font-size: 11px; font-weight: 800; color: #ffd43b; horizontal-alignment: center;
             vertical-alignment: center; overflow: elide; letter-spacing: 1px; }
+    }
     }
 
     // ------------------------------------------------------------------ the menus (spec 41)

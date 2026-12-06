@@ -8,7 +8,7 @@
 // The fonts of ui/fonts are not imported here: the app gives them to Slint before the window is built
 // (src/fonts.rs), so a font file missing from the UI bundle is left out instead of stopping the app.
 
-import { Theme, Act, Clock, Words, Glide } from "theme.slint";
+import { Theme, Act, Clock, Words, Glide, Screen } from "theme.slint";
 import { Jelly, PageMenu, TextButton } from "widgets.slint";
 import { ChildLockLayer, ProxCalLayer } from "device_layers.slint";
 import { PairingScreen, FoundHa, SetupScreen, WifiNet, WifiScreen, WifiPasswordScreen, HiddenNetworkScreen, HaPickScreen, ConnectingScreen, OfflineScreen, Phrases } from "overlays.slint";
@@ -204,8 +204,12 @@ export struct QuickInst {
 }
 
 export component AppWindow inherits Window {
+    // The UI is made 480 wide; a taller screen (the NSPanel Pro 120, 750 x 1334) gives it more height: the app sets
+    // the screen's height in UI pixels (480 on the square panel).
+    in property <length> screen-height: 480px;
     width: 480px;
-    height: 480px;
+    height: root.screen-height;
+    changed screen-height => { Screen.height = root.screen-height; }
     background: #000000;
     default-font-family: "Noto Sans";
 
@@ -1118,6 +1122,9 @@ export component AppWindow inherits Window {
                 // the weather picture changes softly: on a new condition the new picture fades in over the old one,
                 // or the old one fades out over the new one (3 s); the widgets lie over both, drawn once
                 if home-slot.grid-page && home-slot.home-theme != 8 && home-slot.home-theme != 9 && home-slot.mood-k < 0.999: PhotoSky {
+                    // the scene is made for 480 x 480: on a taller screen it covers the page (scaled, centred, its sides cut)
+                    x: 0; y: (root.height - 480px) / 2; width: 480px; height: 480px;
+                    transform-scale: root.height / 480px;
                     taps: home-slot.mood-k <= 0.001;
                     live: home-slot.on-view;
                     bolts: root.lightning;
@@ -1148,6 +1155,8 @@ export component AppWindow inherits Window {
                     moon-veil: root.weather.moon-veil;
                 }
                 if home-slot.grid-page && home-slot.home-theme != 8 && home-slot.home-theme != 9 && home-slot.mood-k > 0.001: PhotoSky {
+                    x: 0; y: (root.height - 480px) / 2; width: 480px; height: 480px;
+                    transform-scale: root.height / 480px;
                     taps: true;
                     live: home-slot.on-view;
                     bolts: root.lightning;
@@ -1234,11 +1243,15 @@ export component AppWindow inherits Window {
                     }
                 }
                 if home-slot.grid-page && home-slot.home-theme == 8: FastLane {
+                    // drawn for 480 x 480: centred on a taller screen, its sky and floor run on above and below (SynthScene)
+                    x: 0; y: (root.height - 480px) / 2; width: 480px; height: 480px;
                     scene: root.home-fl-scene; back-a: root.home-fl-back-a; floor-a: root.home-fl-floor-a; back-b: root.home-fl-back-b; floor-b: root.home-fl-floor-b;
                     back-c: root.home-fl-back-c; floor-c: root.home-fl-floor-c; mix-c: root.home-fl-mix-c;
                     mix: root.home-fl-mix; grid: root.home-fl-grid; star-k: root.home-fl-star; t: root.home-fl-t; cars: root.home-fl-cars-on ? root.home-fl-cars : [];
                     palm-il: root.home-fl-palm-il; palm-ir: root.home-fl-palm-ir; palm-lk: root.home-fl-palm-lk; palm-rk: root.home-fl-palm-rk;
                     HomeGrid {
+                        // the whole page, not the centred scene
+                        x: 0; y: (480px - root.height) / 2; width: 480px; height: root.height;
                         live: home-slot.on-view;
                         items: home-slot.home-items;
                         weather-only: slot.kind == "weather";
@@ -1281,6 +1294,8 @@ export component AppWindow inherits Window {
                     }
                 }
                 if slot.kind == "clock": ClockFace {
+                    // drawn for 480 x 480: centred on a taller screen
+                    y: (root.height - 480px) / 2; height: 480px;
                     data: root.clock;
                     live: home-slot.on-view;
                     style: slot.variant;
@@ -1338,6 +1353,8 @@ export component AppWindow inherits Window {
                     covered: root.web-shown;
                 }
                 if slot.kind == "thermostat" && slot.variant == 3: FastLane {
+                    // drawn for 480 x 480: centred on a taller screen, its sky and floor run on above and below (SynthScene)
+                    x: 0; y: (root.height - 480px) / 2; width: 480px; height: 480px;
                     scene: root.home-fl-scene; back-a: root.home-fl-back-a; floor-a: root.home-fl-floor-a; back-b: root.home-fl-back-b; floor-b: root.home-fl-floor-b;
                     back-c: root.home-fl-back-c; floor-c: root.home-fl-floor-c; mix-c: root.home-fl-mix-c;
                     mix: root.home-fl-mix; grid: root.home-fl-grid; star-k: root.home-fl-star; t: root.home-fl-t; cars: root.home-fl-cars-on ? root.home-fl-cars : [];

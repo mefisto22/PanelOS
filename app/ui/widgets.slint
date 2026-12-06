@@ -1,6 +1,6 @@
 // Small building blocks: icon text, round buttons, chips, toggles, sliders.
 
-import { Theme, Clock, Act } from "theme.slint";
+import { Theme, Clock, Act, Screen } from "theme.slint";
 
 // A touch area for taps only: `tapped` comes on release when the finger stayed within 8 px of where it went down
 // (on both axes, all the way), the distance after which a list or the pager takes a move as a drag. A drag that
@@ -655,7 +655,7 @@ export component MenuHost inherits Rectangle {
     in property <duration> in-ms: 400ms;
     in property <duration> out-ms: 200ms;
     callback close();
-    out property <length> max-h: 420px;
+    out property <length> max-h: 420px + Screen.extra;
     out property <length> menu-x: root.kind == 0 ? 464px - root.menu-w : 16px;
     out property <length> menu-y: 48px;
     out property <length> menu-h: Math.min(root.need, root.max-h);
@@ -686,7 +686,7 @@ export component MenuHost inherits Rectangle {
     property <float> dk: root.open ? 1 : 0;
     animate dk { duration: 160ms; easing: ease-out; }
     visible: root.shown;
-    x: 0; y: 0; width: 480px; height: 480px;
+    x: 0; y: 0; width: 480px; height: Screen.height;
     Rectangle {
         background: #000000;
         opacity: root.dim ? (root.deep ? 0.55 : 0.30) * root.dk : 0;

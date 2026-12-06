@@ -11,7 +11,7 @@
 // page row opens the settings: each in the look's own menu (thermo_menus.slint).
 // The app gives every text and decides what the device can do.
 import { Icon, GlowText, RollDigit, PageMenu, TapArea } from "widgets.slint";
-import { Theme, Act, Clock } from "theme.slint";
+import { Theme, Act, Clock, Screen } from "theme.slint";
 import { ClimateDev, ClimateRoom, TK, Seg7 } from "thermo_common.slint";
 import { ThermoSettingsData, BrandRooms, BrandOptions, BrandSettings, LcdRooms, LidSettings, PlateRooms, DoorSettings, CrtRooms, CrtOptions,
     CrtSettings } from "thermo_menus.slint";
@@ -822,10 +822,16 @@ export component ThermostatPage inherits Rectangle {
     property <color> tint: TK.tints[root.m];
     property <bool> light-face: !Theme.dark && root.look != 3;
 
+    // a taller screen: the remote control's and the wall plate's grounds reach above and below the square
+    if root.look == 1 && Screen.extra > 0: Rectangle { background: @linear-gradient(180deg, Theme.dark ? #2d2e33 : #f4f3ef 0%, Theme.dark ? #1d1e22 : #dddcd7 100%); }
+    if root.look == 2 && Screen.extra > 0: Rectangle { background: @linear-gradient(180deg, Theme.dark ? #342c27 : #f4efe3 0%, Theme.dark ? #221c19 : #e1d9c6 100%); }
+    // the part drawn for 480 x 480: centred on a taller screen (theme.slint, Screen)
+    stage := Rectangle { y: Screen.extra / 2; width: root.width; height: 480px;
     if root.look == 0: ThermoClassic { d: root.d; pulse: root.pulse; fahrenheit: root.fahrenheit; }
     if root.look == 1: ThermoRemote { d: root.d; pulse: root.pulse; fahrenheit: root.fahrenheit; clock-h: root.clock-h; clock-m: root.clock-m; key-down: root.key-down; }
     if root.look == 2: ThermoWall { d: root.d; pulse: root.pulse; fahrenheit: root.fahrenheit; }
     if root.look == 3: ThermoNeon { d: root.d; pulse: root.pulse; grid: root.grid; fahrenheit: root.fahrenheit; }
+    }
 
     // ---------------------------------------------------------------- device chip (top right): the rooms
     // without a device it only says so (no menu to open)

@@ -1561,11 +1561,12 @@ export component HomeGrid inherits Rectangle {
     in property <bool> layer-back;        // … it lies on a widget added before it
     in property <bool> layer-fwd;         // … on one added after it
     in property <bool> info;              // panel editor: the info card is open
-    // 4 x 4 grid between the status bar and the people / page dots
+    // 4 x 4 grid between the status bar and the people / page dots; on a taller screen (NSPanel Pro 120) the rows
+    // share its height (98 px on the square panel)
     property <length> gx: 16px;
     property <length> gy: 44px;
     property <length> cw: (self.width - 32px) / 4;
-    property <length> ch: 98px;
+    property <length> ch: Math.max(98px, (self.height - 44px - 46px) / 4);
     pure function min-w(it: HomeItem) -> int {
         it.kind == 0 ? (it.style == 8 ? (Math.mod(it.opts, 2) == 1 ? 4 : 3) : 2) : it.kind == 1 || it.kind == 3 || it.kind == 11 ? 2 : it.kind >= 4 && it.kind <= 6 ? 3 : 1
     }

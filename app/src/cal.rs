@@ -1089,10 +1089,13 @@ fn refresh_page(ui: &AppWindow, s: &crate::UiState, n: usize, page: &Value) {
     let cell = |s: &str, k: usize| -> String { s.to_uppercase().chars().filter(|c| !c.is_control()).take(k).collect() };
     let mut board: Vec<CalBoard> = Vec::new();
     let mut board_ev: Vec<(CalEvent, String)> = Vec::new();
+    // six rows on the square screen; a taller one (NSPanel Pro 120) takes a row per 33 px beyond it
+    let extra = (*crate::platform::UI_HEIGHT.lock().unwrap() - 480.0).max(0.0);
+    let board_max = (6 + (extra / 33.0) as usize).min(16);
     for dd in 0..7 {
         let day0 = day_after(today, dd);
         for e in on_day(day0) {
-            if board.len() >= 6 {
+            if board.len() >= board_max {
                 break;
             }
             if e.start < day0 && dd > 0 {

@@ -5,7 +5,7 @@
 // Weeks start on Monday; times follow the panel's time format (24-hour or 12-hour); the app writes every label (relative
 // times like "in 4 h 15 min" too). The chip opens its picker, the quick shade's page row the settings; a day's list, an
 // event's details and its edit form are the look's own menus (cal_menus.slint).
-import { Theme, Act, Words, Clock } from "theme.slint";
+import { Theme, Act, Words, Clock, Screen } from "theme.slint";
 import { Icon, Crawl, PageMenu } from "widgets.slint";
 import { CalEvent, CalDay, CalBoard, WallCell, CalCell, CalItem, CalMenus } from "cal_menus.slint";
 export { CalEvent, CalDay, CalBoard, WallCell, CalCell, CalItem }
@@ -91,8 +91,9 @@ component CalBoardPage inherits Rectangle {
     in property <string> ticker;
     in property <int> ticker-epoch;
     in property <string> empty;
-    CalBoardLook { rows: root.rows; clock: root.clock; date: root.date; empty: root.empty; }
-    Rectangle { x: 0; y: 418px; width: root.width; height: 26px; background: #141416;
+    CalBoardLook { width: root.width; height: root.height; rows: root.rows; clock: root.clock; date: root.date; empty: root.empty; }
+    // the crawl at the foot (62 px up: above the page dots), on a taller screen too
+    Rectangle { x: 0; y: root.height - 62px; width: root.width; height: 26px; background: #141416;
         Crawl { x: 19px; y: 0; width: 442px; height: parent.height; text: root.ticker; epoch: root.ticker-epoch; live: root.live; font-family: "DejaVu Sans Mono";
             font-size: 12px; font-weight: 700; letter-spacing: 1px; ink: #ff9f1a; } }
 }
@@ -358,11 +359,14 @@ export component CalendarPage inherits Rectangle {
     // ---------------------------------------------------------------- header: title and date, view chip (top right), back / forward
     if root.look == 1: CalBoardPage { live: root.live; rows: root.board-rows; clock: root.board-clock; date: root.board-date; ticker: root.board-ticker;
         ticker-epoch: root.board-epoch; empty: root.board-empty; }
+    // the part drawn for 480 x 480: centred on a taller screen (theme.slint, Screen)
+    stage := Rectangle { y: Screen.extra / 2; width: root.width; height: 480px;
     if root.look == 2: CalTearLook { month: root.tear-month; day: root.tear-day; weekday: root.tear-weekday; sunday: root.tear-sunday; info: root.tear-info;
         events: root.tear-events; more: root.tear-more; line: root.tear-line; free: root.day-free;
-        more-tapped => { root.day-at(104px, 306px + root.tear-events.length * 24px, 272px, 24px); Act.act("cal.tear-more", ""); } }
+        more-tapped => { root.day-at(104px, Screen.extra / 2 + 306px + root.tear-events.length * 24px, 272px, 24px); Act.act("cal.tear-more", ""); } }
     if root.look == 3: CalWallLook { month: root.wall-month; year: root.wall-year; photo: root.wall-photo; names: root.week-names; cells: root.wall-cells;
-        day-tapped(i) => { root.day-at(16px + Math.mod(i, 7) * 64px, 200px + Math.floor(i / 7) * 46px, 64px, 46px); Act.act("cal.wall-day", i); } }
+        day-tapped(i) => { root.day-at(16px + Math.mod(i, 7) * 64px, Screen.extra / 2 + 200px + Math.floor(i / 7) * 46px, 64px, 46px); Act.act("cal.wall-day", i); } }
+    }
     if root.look == 0: Text { x: 16px; y: 46px; width: 330px; height: 34px; text: root.title; font-size: 24px; font-weight: 600; color: Theme.text; vertical-alignment: center; overflow: elide; }
     if root.look == 0: Text { x: 16px; y: 80px; width: 330px; height: 20px; text: root.sub; font-size: 14px; color: Theme.muted; vertical-alignment: center; overflow: elide; }
     Rectangle {
@@ -543,12 +547,14 @@ export component CalendarPage inherits Rectangle {
     }
 
     // ---------------------------------------------------------------- month: the grid with up to two event labels a day (a tap opens that day)
-    if root.look == 0 && root.view == 3: Rectangle { x: 0; y: 102px; width: root.width; height: 360px;
+    // the month's rows share a taller screen's height
+    property <length> mrow: 56px + Screen.extra / 6;
+    if root.look == 0 && root.view == 3: Rectangle { x: 0; y: 102px; width: root.width; height: 360px + Screen.extra;
         cache-rendering-hint: true;
         for n[i] in root.month-names: Text { x: 16px + i * 64px; y: 0; width: 64px; height: 18px; text: n; font-size: 11px; font-weight: 600; color: Theme.muted;
             horizontal-alignment: center; vertical-alignment: center; }
-        for c[i] in root.month-cells: Rectangle { x: 16px + Math.mod(i, 7) * 64px; y: 20px + Math.floor(i / 7) * 56px; width: 64px; height: 56px;
-            TouchArea { clicked => { root.day-at(16px + Math.mod(i, 7) * 64px, 122px + Math.floor(i / 7) * 56px, 64px, 56px); Act.act("cal.month-day", i); } }
+        for c[i] in root.month-cells: Rectangle { x: 16px + Math.mod(i, 7) * 64px; y: 20px + Math.floor(i / 7) * root.mrow; width: 64px; height: root.mrow;
+            TouchArea { clicked => { root.day-at(16px + Math.mod(i, 7) * 64px, 122px + Math.floor(i / 7) * root.mrow, 64px, root.mrow); Act.act("cal.month-day", i); } }
             Rectangle { x: 0; y: 0; width: parent.width; height: 1px; background: Theme.outline; }
             Text { x: 3px; y: 4px; width: 22px; height: 22px; text: c.num; font-size: 13px; font-weight: c.today ? 700 : 500;
                 color: c.today ? Theme.accent : c.other-month ? Theme.faint : Theme.text; horizontal-alignment: center; vertical-alignment: center; }

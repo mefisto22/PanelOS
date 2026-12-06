@@ -1,7 +1,7 @@
 // Full-screen layers: entity details ("more info"), settings, screensaver,
 // pairing (QR login).
 
-import { Theme, Clock, Words } from "theme.slint";
+import { Theme, Clock, Words, Screen } from "theme.slint";
 import { Icon, LogoMark, ThemeSwitch, RoundButton, TextButton, Chip, ChipRow, Toggle, BigSlider, MorseMark, TapArea } from "widgets.slint";
 import { MorseWrite } from "loading.slint";
 
@@ -1815,6 +1815,15 @@ export component ConnectingScreen inherits Rectangle {
     // and the dashboard's loading screen (no glow, nothing in its clear space).
     background: Theme.background;
     TouchArea {}
+    // a taller screen: the Morse pattern runs on above and below the centred square (below: rows clear of the mark's space)
+    if Screen.extra > 0: Image { x: 0; y: Screen.extra / 2 - 480px; width: 480px; height: 480px;
+        source: Theme.dark ? @image-url("images/wait-dark.png") : @image-url("images/wait-light.png"); }
+    if Screen.extra > 0: Image { x: 0; y: Screen.extra / 2 + 480px; width: 480px; height: self.rows * 1px;
+        property <int> rows: Math.min(192, Math.round(Screen.extra / 2 / 1px));
+        source: Theme.dark ? @image-url("images/wait-dark.png") : @image-url("images/wait-light.png");
+        source-clip-x: 0; source-clip-y: 288; source-clip-width: 480; source-clip-height: self.rows; image-fit: fill; }
+    // the part drawn for 480 x 480: centred on a taller screen (theme.slint, Screen)
+    stage := Rectangle { y: Screen.extra / 2; width: root.width; height: 480px;
     Image {
         width: 480px;
         height: 480px;
@@ -1869,6 +1878,7 @@ export component ConnectingScreen inherits Rectangle {
             changed(m) => { root.theme-changed(m); }
         }
     }
+    }
 }
 
 // No data at all yet and nothing to connect to: no network, or Home
@@ -1919,6 +1929,15 @@ export component OfflineScreen inherits Rectangle {
     // under it, nothing enters the mark's clear space.
     background: Theme.background;
     TouchArea {}
+    // a taller screen: the Morse pattern runs on above and below the centred square (below: rows clear of the mark's space)
+    if Screen.extra > 0: Image { x: 0; y: Screen.extra / 2 - 480px; width: 480px; height: 480px;
+        source: Theme.dark ? @image-url("images/wait-dark.png") : @image-url("images/wait-light.png"); }
+    if Screen.extra > 0: Image { x: 0; y: Screen.extra / 2 + 480px; width: 480px; height: self.rows * 1px;
+        property <int> rows: Math.min(192, Math.round(Screen.extra / 2 / 1px));
+        source: Theme.dark ? @image-url("images/wait-dark.png") : @image-url("images/wait-light.png");
+        source-clip-x: 0; source-clip-y: 288; source-clip-width: 480; source-clip-height: self.rows; image-fit: fill; }
+    // the part drawn for 480 x 480: centred on a taller screen (theme.slint, Screen)
+    stage := Rectangle { y: Screen.extra / 2; width: root.width; height: 480px;
     Image {
         width: 480px;
         height: 480px;
@@ -2019,5 +2038,6 @@ export component OfflineScreen inherits Rectangle {
             selected: root.theme-mode;
             changed(m) => { root.theme-changed(m); }
         }
+    }
     }
 }

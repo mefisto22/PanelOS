@@ -4950,17 +4950,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         gpu::GpuWindow::new(Rc::clone(&display)).map_err(|e| format!("GPU renderer: {e}"))?
     };
     // A screen larger than the 480 x 480 the UI is made for: scale it to the
-    // screen's width (top aligned; the rest stays black).
+    // screen's width; a taller screen gives the UI more height (480 wide, height / scale high).
     if width.min(height) > 480 {
         let scale = width.min(height) as f32 / 480.0;
         *platform::UI_SCALE.lock().unwrap() = scale;
         window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
         eprintln!("nspanel-app: screen {width}x{height}, UI scaled by {scale}");
     }
+    let ui_height = height as f32 / *platform::UI_SCALE.lock().unwrap();
+    *platform::UI_HEIGHT.lock().unwrap() = ui_height;
+    // the web view: the display's own pixels, the page laid out as at 480 wide (web.rs)
+    web::set_screen(width as u32, height as u32, *platform::UI_SCALE.lock().unwrap());
     slint::platform::set_platform(Box::new(platform::PanelPlatform::new(Rc::clone(&window), display, touch)))
         .map_err(|e| format!("set_platform: {e:?}"))?;
 
     let ui = new_window()?;
+    ui.set_screen_height(ui_height.max(480.0));
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     // "Change Home Assistant" on the pairing and offline screens: the setup screen with the address in use
     {

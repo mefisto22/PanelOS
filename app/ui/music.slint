@@ -6,7 +6,7 @@
 // shade's page row. Both are menus of the look (music_menu.slint).
 // The software renderer can't rotate images or clip to a circle, so the vinyl hole is a thick round
 // border over the square cover, and the tone arm / tape run are paths computed here.
-import { Theme, Act, Clock } from "theme.slint";
+import { Theme, Act, Clock, Screen } from "theme.slint";
 import { Icon, Glyph, PlayGlyph, GlowText, Marquee, MenuHost, PageMenu, TapArea } from "widgets.slint";
 import { VolumeIcon } from "settings.slint";
 import { MusicPlayer, MusicMenu } from "music_menu.slint";
@@ -416,6 +416,11 @@ export component MusicPage inherits Rectangle {
         ? Math.min(root.dur, root.pos-base + Math.min(2, (animation-tick() - root.pos-t) / 1s)) : root.pos-base;
     property <float> fr: root.live ? 0 : max(0, min(1, root.pos-live / root.dur));
     background: #101014;
+    // a taller screen (Screen.extra): the cover grows (up to 220 px), the text, the bars and the buttons move down
+    property <length> grow: Math.min(Screen.extra * 0.6, 220px);
+    property <length> d-text: root.grow + (Screen.extra - root.grow) * 0.3;
+    property <length> d-bar: root.grow + (Screen.extra - root.grow) * 0.5;
+    property <length> d-ctl: root.grow + (Screen.extra - root.grow) * 0.7;
 
     // ---------- 0 plain ----------
     if root.style == 0: Rectangle {
@@ -425,44 +430,49 @@ export component MusicPage inherits Rectangle {
         Image { x: root.pan - 4px; width: root.width + 8px; height: root.height; source: root.bg-b; image-fit: cover; opacity: root.on-b ? 1 : 0; animate opacity { duration: 400ms; easing: ease-in-out; } }
         Rectangle { background: root.light ? #F5F3EE73 : #00000073; }
         Rectangle { background: @linear-gradient(180deg, #00000033 0%, #00000000 35%, #00000000 60%, #00000059 100%); }
-        Rectangle { x: (root.width - 196px) / 2 + 2px; y: 59px; width: 196px; height: 196px; border-radius: 3px; background: #0000004d; }
+        Rectangle { x: (root.width - 196px - root.grow) / 2 + 2px; y: 59px + (Screen.extra - root.grow) * 0.15; width: 196px + root.grow; height: 196px + root.grow; border-radius: 3px; background: #0000004d; }
         Rectangle {
-            x: (root.width - 196px) / 2; y: 52px; width: 196px; height: 196px;
+            x: (root.width - 196px - root.grow) / 2; y: 52px + (Screen.extra - root.grow) * 0.15; width: 196px + root.grow; height: 196px + root.grow;
             background: @linear-gradient(135deg, root.acc.mix(#000000, 0.55) 0%, root.acc.mix(#000000, 0.25) 100%);
             if root.has-art && root.art-k < 0.999: Image { width: parent.width; height: parent.height; source: root.art-a; image-fit: cover; }
             if root.has-art && root.art-k > 0.001: Image { width: parent.width; height: parent.height; source: root.art-b; image-fit: cover; opacity: root.art-k; }
             if !root.has-art: Icon { text: root.kind-icon; font-size: 84px; color: #ffffffd9; }
         }
-        Marquee { x: 30px; y: 262px; width: root.width - 60px; height: 30px; text: root.title; font-size: 22px; font-weight: 600; color: #ffffff;
+        Marquee { x: 30px; y: 262px + root.d-text; width: root.width - 60px; height: 30px; text: root.title; font-size: 22px; font-weight: 600; color: #ffffff;
             horizontal-alignment: center; scroll: root.scroll; speed: root.scroll-speed; }
-        Marquee { x: 30px; y: 293px; width: root.width - 60px; height: 22px; text: root.artist + (root.album != "" ? "  ·  " + root.album : "");
+        Marquee { x: 30px; y: 293px + root.d-text; width: root.width - 60px; height: 22px; text: root.artist + (root.album != "" ? "  ·  " + root.album : "");
             font-size: 15px; color: #ffffffb3; horizontal-alignment: center; scroll: root.scroll; speed: root.scroll-speed; }
-        BarRows { pos: root.pos-live; dur: root.dur; volume: root.volume; row1: 338px; row2: 443px;
+        BarRows { pos: root.pos-live; dur: root.dur; volume: root.volume; row1: 338px + root.d-bar; row2: 443px + root.d-ctl;
             fill: root.acc; vol-fill: #ffffffcc; track: #ffffff33; knob: #ffffff; ink: #ffffff; soft: #ffffff9e; }
-        Controls { y: 358px; width: root.width; height: 72px; playing: root.playing; shuffle: root.shuffle; repeat: root.repeat; live: root.live;
+        Controls { y: 358px + root.d-ctl; width: root.width; height: 72px; playing: root.playing; shuffle: root.shuffle; repeat: root.repeat; live: root.live;
             accent: root.acc.mix(#ffffff, 0.8); play-bg: root.acc; }
     }
 
     // ---------- 1 full-screen cover ----------
     if root.style == 1: Rectangle {
         background: root.acc.mix(#000000, 0.4);
-        if root.has-art && root.art-k < 0.999: Image { x: root.slide-a; width: root.width; height: root.height; source: root.art-a; image-fit: cover; }
-        if root.has-art && root.art-k > 0.001: Image { x: root.slide-b; width: root.width; height: root.height; source: root.art-b; image-fit: cover;
+        // a taller screen: the cover stays square on top (not cut to a narrow strip), the blurred cover fills below it
+        property <length> art-h: Screen.extra > 0 ? root.width : root.height;
+        if Screen.extra > 0 && root.has-art: Image { width: root.width; height: root.height; source: root.art-bg; image-fit: cover; }
+        if root.has-art && root.art-k < 0.999: Image { x: root.slide-a; width: root.width; height: parent.art-h; source: root.art-a; image-fit: cover; }
+        if root.has-art && root.art-k > 0.001: Image { x: root.slide-b; width: root.width; height: parent.art-h; source: root.art-b; image-fit: cover;
             opacity: root.slide-dir != 0 ? 1 : root.art-k; }
-        if !root.has-art: Icon { y: 96px; height: 160px; text: root.kind-icon; font-size: 112px; color: #ffffffb3; }
+        if !root.has-art: Icon { y: 96px + root.grow * 0.5; height: 160px; text: root.kind-icon; font-size: 112px; color: #ffffffb3; }
         property <color> veil: root.light ? #ffffff : #000000;
         // one stop per rectangle: the software renderer leaves a 1 px seam at an inner gradient stop
         Rectangle { y: 0; height: 42px; background: @linear-gradient(180deg, parent.veil.with-alpha(root.light ? 0.9 : 0.74) 0%, parent.veil.with-alpha(root.light ? 0.86 : 0.68) 100%); }
         Rectangle { y: 42px; height: 108px; background: @linear-gradient(180deg, parent.veil.with-alpha(root.light ? 0.86 : 0.68) 0%, parent.veil.with-alpha(0) 100%); }
-        Rectangle { y: 232px; height: 74px; background: @linear-gradient(180deg, parent.veil.with-alpha(0) 0%, parent.veil.with-alpha(root.light ? 0.9 : 0.82) 100%); }
-        Rectangle { y: 306px; height: root.height - 306px; background: @linear-gradient(180deg, parent.veil.with-alpha(root.light ? 0.9 : 0.84) 0%, parent.veil.with-alpha(root.light ? 0.96 : 0.94) 100%); }
-        Marquee { x: 30px; y: 282px; width: root.width - 60px; height: 30px; text: root.title; font-size: 22px; font-weight: 600; color: root.ink; k: root.light ? 0 : 1;
+        // the veil under the text: from the cover's foot on a taller screen
+        property <length> v3: Screen.extra > 0 ? self.art-h - 74px : 232px;
+        Rectangle { y: parent.v3; height: 74px; background: @linear-gradient(180deg, parent.veil.with-alpha(0) 0%, parent.veil.with-alpha(root.light ? 0.9 : 0.82) 100%); }
+        Rectangle { y: parent.v3 + 74px; height: root.height - parent.v3 - 74px; background: @linear-gradient(180deg, parent.veil.with-alpha(root.light ? 0.9 : 0.84) 0%, parent.veil.with-alpha(root.light ? 0.96 : 0.94) 100%); }
+        Marquee { x: 30px; y: 282px + root.d-text; width: root.width - 60px; height: 30px; text: root.title; font-size: 22px; font-weight: 600; color: root.ink; k: root.light ? 0 : 1;
             horizontal-alignment: center; scroll: root.scroll; speed: root.scroll-speed; }
-        Marquee { x: 30px; y: 312px; width: root.width - 60px; height: 22px; text: root.artist + (root.album != "" ? "  ·  " + root.album : "");
+        Marquee { x: 30px; y: 312px + root.d-text; width: root.width - 60px; height: 22px; text: root.artist + (root.album != "" ? "  ·  " + root.album : "");
             font-size: 15px; color: root.soft; k: root.light ? 0 : 1; horizontal-alignment: center; scroll: root.scroll; speed: root.scroll-speed; }
-        BarRows { pos: root.pos-live; dur: root.dur; volume: root.volume; row1: 350px; row2: 443px;
+        BarRows { pos: root.pos-live; dur: root.dur; volume: root.volume; row1: 350px + root.d-bar; row2: 443px + root.d-ctl;
             fill: root.acc; vol-fill: root.ink.with-alpha(0.8); track: root.ink.with-alpha(root.light ? 0.16 : 0.25); knob: root.ink; ink: root.ink; soft: root.soft; }
-        Controls { y: 366px; width: root.width; height: 64px; play: 64px; playing: root.playing; shuffle: root.shuffle; repeat: root.repeat; live: root.live;
+        Controls { y: 366px + root.d-ctl; width: root.width; height: 64px; play: 64px; playing: root.playing; shuffle: root.shuffle; repeat: root.repeat; live: root.live;
             accent: root.light ? root.acc : root.acc.mix(#ffffff, 0.8); ink: root.ink; play-bg: root.acc;
             skipped(d) => { root.slide-dir = d; } }
     }
@@ -774,7 +784,10 @@ export component MusicPage inherits Rectangle {
         property <length> flutter: cs.half && root.playing ? 0.5px * Math.sin(360deg * 4 * (animation-tick() - Clock.base) / 1s) : 0px;
         property <float> k: self.half ? 6.2 : 4.4;            // px per mm
         property <float> ox: self.half ? 16 : 19;              // cassette body origin
-        property <float> oy: 52;
+        // a taller screen: the full cassette sits a quarter of the extra room lower, the half one in the middle
+        property <float> oy: 52 + (self.half ? 0.5 : 0.25) * Screen.extra / 1px;
+        property <length> dc: Screen.extra * 0.6;             // full cassette: times and keys
+        property <length> dv: Screen.extra * 0.8;             // full cassette: the volume row
         property <float> hub-r: 10.6;
         property <float> pack-max: 23;
         property <float> hub-y: 30.5;
@@ -850,7 +863,7 @@ export component MusicPage inherits Rectangle {
             background: #563d2e; border-width: 1px; border-color: #8a6a52;
             Rectangle { x: parent.width * 0.16; y: self.x; width: parent.width * 0.68; height: self.width; border-radius: self.width / 2; border-width: 1px; border-color: #ffffff14; }
         }
-        Path { x: -((0.7 * cs.k) * 1px) / 2; y: -((0.7 * cs.k) * 1px) / 2 + cs.flutter; width: 480px + (0.7 * cs.k) * 1px; height: 480px + (0.7 * cs.k) * 1px; viewbox-width: 480; viewbox-height: 480; stroke: #4b3427; stroke-width: (0.7 * cs.k) * 1px; commands: cs.tape; }
+        Path { x: -((0.7 * cs.k) * 1px) / 2; y: -((0.7 * cs.k) * 1px) / 2 + cs.flutter; width: 480px + (0.7 * cs.k) * 1px; height: root.height + (0.7 * cs.k) * 1px; viewbox-width: 480; viewbox-height: root.height / 1px; stroke: #4b3427; stroke-width: (0.7 * cs.k) * 1px; commands: cs.tape; }
         // hubs (on the panel: a sprite frame per rotation step)
         Image { x: (cs.ox + cs.sx0 * cs.k) * 1px - self.width / 2; y: (cs.oy + cs.hub-y * cs.k) * 1px - self.height / 2; source: root.cs-hub;
             rotation-angle: (-root.spin-deg * 90 / 198 + cs.wind) * 1deg; rotation-origin-x: self.width / 2; rotation-origin-y: self.height / 2; }
@@ -876,19 +889,19 @@ export component MusicPage inherits Rectangle {
 
         // full cassette: times + controls + volume below, clear of the page dots (y 458): the keys' row centred at
         // y 376, the volume row at y 432 (its touch reaches y 450)
-        if !cs.half && !root.live: Text { x: 20px; y: 366px; width: 64px; height: 20px; text: self.mmss(root.pos-live); font-size: 13px; color: #ffffff9e; horizontal-alignment: right; vertical-alignment: center;
+        if !cs.half && !root.live: Text { x: 20px; y: 366px + cs.dc; width: 64px; height: 20px; text: self.mmss(root.pos-live); font-size: 13px; color: #ffffff9e; horizontal-alignment: right; vertical-alignment: center;
             pure function two(n: int) -> string { (n < 10 ? "0" : "") + n }
             pure function mmss(t: float) -> string { t >= 3600 ? Math.floor(t / 3600) + ":" + self.two(Math.mod(Math.floor(t / 60), 60)) + ":" + self.two(Math.mod(Math.floor(t), 60)) : Math.floor(t / 60) + ":" + self.two(Math.mod(Math.floor(t), 60)) }
         }
-        if !cs.half && !root.live: Text { x: 396px; y: 366px; width: 64px; height: 20px; text: "−" + self.mmss(max(0, root.dur - root.pos-live)); font-size: 13px; color: #ffffff9e; vertical-alignment: center;
+        if !cs.half && !root.live: Text { x: 396px; y: 366px + cs.dc; width: 64px; height: 20px; text: "−" + self.mmss(max(0, root.dur - root.pos-live)); font-size: 13px; color: #ffffff9e; vertical-alignment: center;
             pure function two(n: int) -> string { (n < 10 ? "0" : "") + n }
             pure function mmss(t: float) -> string { t >= 3600 ? Math.floor(t / 3600) + ":" + self.two(Math.mod(Math.floor(t / 60), 60)) + ":" + self.two(Math.mod(Math.floor(t), 60)) : Math.floor(t / 60) + ":" + self.two(Math.mod(Math.floor(t), 60)) }
         }
-        if !cs.half: Controls { y: 344px; width: root.width; height: 64px; play: 64px; spacing: 12px; playing: root.playing; key: true; shuffle: root.shuffle; repeat: root.repeat; live: root.live;
+        if !cs.half: Controls { y: 344px + cs.dc; width: root.width; height: 64px; play: 64px; spacing: 12px; playing: root.playing; key: true; shuffle: root.shuffle; repeat: root.repeat; live: root.live;
             accent: root.acc.mix(#ffffff, 0.8); play-bg: root.acc; }
         // [speaker][—— bar ——][37 %] with the plain look's columns (BarRows); the bar is held before it drags
         if !cs.half: Rectangle {
-            property <length> vrow: 432px;
+            property <length> vrow: 432px + cs.dv;
             // M15: the shade's speaker (27.3) and the value follow the finger while the bar is held
             VolumeIcon { x: 62px; y: parent.vrow - 11px; width: 22px; height: 22px; v: vbar.shown; ink: #ffffff9e; }
             vbar := HoldBar { x: 96px; y: parent.vrow - 2px; width: 288px; value: root.volume; fill: #ffffffcc; track: #ffffff33; knob: #ffffff;
@@ -904,6 +917,10 @@ export component MusicPage inherits Rectangle {
             x: 336px; width: root.width - 336px;
             background: @linear-gradient(180deg, #1d1d22 0%, #141418 100%);
             Rectangle { x: 0; width: 1px; background: #ffffff1f; }
+        }
+        // its keys: drawn for 480 high, in the middle of a taller screen
+        if cs.half: Rectangle {
+            x: 336px; y: Screen.extra / 2; width: root.width - 336px; height: 480px;
                         if !root.live: Text { x: 0; y: 90px; width: parent.width; height: 32px; text: self.mmss(root.pos-live); font-size: 26px; font-weight: 600; color: #ffffff; horizontal-alignment: center; vertical-alignment: center;
                 pure function two(n: int) -> string { (n < 10 ? "0" : "") + n }
                 pure function mmss(t: float) -> string { t >= 3600 ? Math.floor(t / 3600) + ":" + self.two(Math.mod(Math.floor(t / 60), 60)) + ":" + self.two(Math.mod(Math.floor(t), 60)) : Math.floor(t / 60) + ":" + self.two(Math.mod(Math.floor(t), 60)) }

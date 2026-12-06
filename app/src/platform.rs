@@ -34,6 +34,8 @@ pub static TOUCH_OFFSET: std::sync::Mutex<(f32, f32)> = std::sync::Mutex::new((0
 /// width, and the touch positions, which come in screen pixels, are divided
 /// by the same factor. 1.0 on the 480 x 480 panel.
 pub static UI_SCALE: std::sync::Mutex<f32> = std::sync::Mutex::new(1.0);
+/// The screen's height in UI pixels (480 on the square panel; about 854 on the 750 x 1334 NSPanel Pro 120).
+pub static UI_HEIGHT: std::sync::Mutex<f32> = std::sync::Mutex::new(480.0);
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -500,7 +502,8 @@ impl PanelPlatform {
     fn dispatch_finger(&self, event: TouchEvent) {
         let (dx, dy) = *TOUCH_OFFSET.lock().unwrap();
         let scale = *UI_SCALE.lock().unwrap();
-        let fix = |x: f32, y: f32| ((x / scale - dx).clamp(0.0, 479.0), (y / scale - dy).clamp(0.0, 479.0));
+        let bottom = UI_HEIGHT.lock().unwrap().max(480.0) - 1.0;
+        let fix = |x: f32, y: f32| ((x / scale - dx).clamp(0.0, 479.0), (y / scale - dy).clamp(0.0, bottom));
         self.dispatch_touch(match event {
             TouchEvent::Down(x, y) => {
                 let (x, y) = fix(x, y);
