@@ -243,8 +243,15 @@ impl WebView {
         }
         s.skip = paths;
         let line = skip_line(&s.skip);
+        let page = s.page.clone();
         if let Some(stream) = s.stream.as_mut() {
             let _ = writeln!(stream, "{line}");
+            // The helper reloads its current page once the new filter is saved. A dashboard asked for just before
+            // (the list changes with the dashboard) may not be its current page yet: the reload would bring the old
+            // dashboard back, without the resources it needs. The page again: the helper loads it after the filter.
+            if !page.url.is_empty() {
+                let _ = send_page(stream, &page);
+            }
         }
     }
 
