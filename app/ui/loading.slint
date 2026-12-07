@@ -1,4 +1,4 @@
-import { Clock } from "theme.slint";
+import { Clock, Screen } from "theme.slint";
 // Shown over the web view while a dashboard loads: the PanelOS mark writes
 // itself in Morse (P = dot dash dash dot) over the calm Morse pattern, again
 // and again, until the page is ready; then it fades and the dashboard shows.
@@ -375,6 +375,26 @@ export component WebLoading inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
     }
+    // a taller screen: the Morse pattern runs on above and below the centred square. Its rows are 15.6 px apart,
+    // so 480 px is no whole number of rows, but 78 px (5 rows) is: every piece is the picture moved by a multiple
+    // of 78 px, and so its rows fall on the square's own. The pieces keep clear of the mark's calm panel (the
+    // picture's rows 204 to 300): above, rows 300 to 468 moved up 468 px, and over them rows from 359 on moved up
+    // 546 px; below, rows from 0 moved down 468 px (over the square's cut-off last row).
+    property <length> sq-y: (root.height - 480px) / 2;
+    property <int> above: Math.min(246, Math.ceil(root.sq-y / 1px));
+    property <int> above-near: Math.min(168, root.above);
+    property <int> below: Math.min(204, Math.ceil((root.height - root.sq-y) / 1px) - 468);
+    if Screen.extra > 0: Image { x: (parent.width - self.width) / 2; y: root.sq-y - root.above-near * 1px;
+        width: 480px; height: root.above-near * 1px; source: root.background-image;
+        source-clip-x: 0; source-clip-y: 468 - root.above-near; source-clip-width: 480; source-clip-height: root.above-near;
+        image-fit: fill; }
+    if Screen.extra > 0 && root.above > 168: Image { x: (parent.width - self.width) / 2; y: root.sq-y - root.above * 1px;
+        width: 480px; height: (root.above - 168) * 1px; source: root.background-image;
+        source-clip-x: 0; source-clip-y: 546 - root.above; source-clip-width: 480; source-clip-height: root.above - 168;
+        image-fit: fill; }
+    if Screen.extra > 0 && root.below > 0: Image { x: (parent.width - self.width) / 2; y: root.sq-y + 468px;
+        width: 480px; height: root.below * 1px; source: root.background-image;
+        source-clip-x: 0; source-clip-y: 0; source-clip-width: 480; source-clip-height: root.below; image-fit: fill; }
 
     mark := MorseWrite {
         u: 16px;

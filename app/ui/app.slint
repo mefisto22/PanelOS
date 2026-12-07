@@ -2068,8 +2068,9 @@ export component AppWindow inherits Window {
         waiting: root.start-waiting;
         style: root.start-style;
         // a waiting screen under it: its mark's place (ConnectingScreen, OfflineScreen, WebLoading)
-        glide-to: root.connecting || root.offline-cause > 0 ? 156px
-            : root.web-shown && root.web-overlay && root.web-loading ? 216px : -1px;
+        // (centred on a taller screen: Screen.extra / 2 lower)
+        glide-to: root.connecting || root.offline-cause > 0 ? 156px + Screen.extra / 2
+            : root.web-shown && root.web-overlay && root.web-loading ? 216px + Screen.extra / 2 : -1px;
         mark: root.start-mark;
         mark-x: root.start-mark-x;
         mark-y: root.start-mark-y;
