@@ -18,6 +18,11 @@ fn green() -> Color {
     Color::from_rgb_u8(0x69, 0xdb, 0x7c)
 }
 
+/// Whether a colour is too light for a white icon on it, and for a light card (a white or near-white light).
+fn pale(c: Color) -> bool {
+    0.2126 * c.red() as f32 + 0.7152 * c.green() as f32 + 0.0722 * c.blue() as f32 > 200.0
+}
+
 /// Whether a light can show colours or colour temperatures (more than on / off and brightness).
 fn colour_capable(modes: Option<&Value>) -> bool {
     modes.and_then(Value::as_array).is_some_and(|m| m.iter().filter_map(Value::as_str).any(|m| !matches!(m, "onoff" | "brightness")))
@@ -56,9 +61,11 @@ pub fn tiles(states: &HashMap<String, EntityState>, entities: &[String], accent:
                 _ => num("brightness").is_some(),
             };
             let (dim, value, short) = match domain {
-                "light" if num("brightness").is_some() || (on && dimmable) => {
-                    let b = num("brightness").unwrap_or(0.0) / 255.0;
-                    (true, b as f32, format!("{:.0} %", b * 100.0))
+                // (off, it can still be dragged to a level; on without telling its brightness, it shows no number)
+                "light" if num("brightness").is_some() || (dimmable && !gone) => {
+                    let b = num("brightness").map(|b| b / 255.0);
+                    let short = if b.is_none() && on { String::new() } else { format!("{:.0} %", b.unwrap_or(0.0) * 100.0) };
+                    (true, b.unwrap_or(0.0) as f32, short)
                 }
                 "cover" if num("current_position").is_some() => {
                     let p = num("current_position").unwrap_or(0.0);
@@ -82,7 +89,7 @@ pub fn tiles(states: &HashMap<String, EntityState>, entities: &[String], accent:
                     let mode = mode[..1].to_uppercase() + &mode[1..];
                     if dim && on { format!("{mode} · {short}") } else { mode }
                 }
-                (_, "on") if dim => format!("On · {short}"),
+                (_, "on") if dim && !short.is_empty() => format!("On · {short}"),
                 (_, "on") => "On".into(),
                 (_, "off") => "Off".into(),
                 (_, s) => {
@@ -121,6 +128,7 @@ pub fn tiles(states: &HashMap<String, EntityState>, entities: &[String], accent:
                 short: short.into(),
                 gone,
                 tint,
+                pale: pale(tint),
                 led,
                 led_known,
                 col,
@@ -752,6 +760,32 @@ mod tests {
         assert!(t[1].dim);
         assert_eq!(t[1].short.as_str(), "50 %");
         assert!(t[2].dim);
+        // on, but its brightness is not known: no made-up "0 %"
+        assert_eq!(t[2].state.as_str(), "On");
+        assert_eq!(t[2].short.as_str(), "");
+    }
+
+    #[test]
+    fn a_dimmable_light_keeps_its_level_while_off() {
+        let light = |state: &str, attrs: Value| EntityState { state: state.into(), attrs: attrs.as_object().unwrap().clone() };
+        let mut states = HashMap::new();
+        let modes = serde_json::json!({"supported_color_modes": ["hs"], "brightness": null});
+        states.insert("light.a".to_string(), light("off", modes.clone()));
+        states.insert("light.b".to_string(), light("off", serde_json::json!({"supported_color_modes": ["onoff"]})));
+        states.insert("light.c".to_string(), light("unavailable", modes));
+        let t = tiles(&states, &names(&["light.a", "light.b", "light.c"]), Color::from_rgb_u8(0, 0, 0));
+        assert!(t[0].dim && !t[0].on);
+        assert_eq!((t[0].value, t[0].state.as_str()), (0.0, "Off"));
+        assert!(!t[1].dim);
+        assert!(!t[2].dim && t[2].gone);
+    }
+
+    #[test]
+    fn white_lights_are_pale() {
+        assert!(pale(Color::from_rgb_u8(255, 255, 255)));
+        assert!(pale(Color::from_rgb_u8(255, 216, 168)));
+        assert!(!pale(Color::from_rgb_u8(255, 74, 28)));
+        assert!(!pale(Color::from_rgb_u8(77, 171, 247)));
     }
 
     #[test]

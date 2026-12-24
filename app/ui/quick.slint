@@ -18,6 +18,7 @@ export struct QuickTile {
     short: string,      // the level as shown on sliders and readouts ("90 %", "0 %", "20 °C")
     gone: bool,         // unavailable
     tint: color,
+    pale: bool,         // the tint is near white: a dark icon on it, and amber instead of it on the light theme's cards
     led: color,         // flight deck lamp: the light's own colour (its last one while off), else green
     led-known: bool,    // false: a colour light whose colour the panel has not seen yet (its lamp waits for the light)
     col: int,           // 4 × 4 grid: cell and width (1 = icon only, 2 = card)
@@ -62,6 +63,12 @@ export global Throw {
 }
 
 export struct QuickGroup { row: int, start: int, count: int, name: string }   // flight deck: a painted frame over cells
+
+// A tile's colour on the page: a near-white light would not show on the light theme.
+global Tint {
+    public pure function on-page(t: QuickTile) -> color { t.pale && !Theme.dark ? #f5b301 : t.tint }
+    public pure function ink(t: QuickTile) -> color { t.pale ? #1c1c1e : #ffffff }
+}
 
 component LevelBar inherits Rectangle {
     in property <float> value;
@@ -410,9 +417,9 @@ component QuickMenus inherits Rectangle {
                     if root.kind == 0 && root.look == 0: Rectangle {
                         Rectangle {
                             x: 16px; y: root.pad-t + 10px + (root.th-in - 44px) / 2; width: 44px; height: 44px; border-radius: 22px;
-                            background: root.tile.gone ? Theme.text.with-alpha(0.08) : root.on-shown ? root.tile.tint : Theme.text.with-alpha(0.10);
+                            background: root.tile.gone ? Theme.text.with-alpha(0.08) : root.on-shown ? Tint.on-page(root.tile) : Theme.text.with-alpha(0.10);
                             animate background { duration: 120ms; easing: ease-out; }
-                            Icon { text: root.tile.icon; font-size: 24px; color: root.on-shown && !root.tile.gone ? #ffffff : Theme.text; }
+                            Icon { text: root.tile.icon; font-size: 24px; color: root.on-shown && !root.tile.gone ? Tint.ink(root.tile) : Theme.text; }
                         }
                         Text {
                             x: 72px; y: root.pad-t + 10px + (root.th-in - root.nm-h - 19px) / 2; width: 292px; height: root.nm-h;
@@ -758,7 +765,7 @@ export component QuickPage inherits Rectangle {
             // a taller screen: the rows spread out and the block sits lower (Screen.extra)
             y: Screen.extra * 0.1 + (root.grid == 0 ? 86px + floor(i / 2) * (88px + Screen.extra * 0.12) : 86px + t.row * (88px + Screen.extra * 0.12));
             width: self.wide ? 214px : 101px; height: 80px; border-radius: 16px;
-            background: t.gone ? Theme.text.with-alpha(0.04) : t.on ? t.tint.with-alpha(Theme.dark ? 0.26 : 0.20) : Theme.text.with-alpha(0.07);
+            background: t.gone ? Theme.text.with-alpha(0.04) : t.on ? Tint.on-page(t).with-alpha(Theme.dark ? 0.26 : 0.20) : Theme.text.with-alpha(0.07);
             animate background { duration: 120ms; easing: ease-out; }
             opacity: tile-touch.pressed ? 0.8 : 1;
             property <bool> held;
@@ -776,7 +783,7 @@ export component QuickPage inherits Rectangle {
             property <float> press-p: tile.pressing ? clamp((animation-tick() - tile.press-t0 - 90ms) / 410ms, 0, 1) : 0;
             if tile.press-p > 0.001: Path { x: -1px; y: -1px; width: parent.width + 2px; height: parent.height + 2px;
                 viewbox-x: -1; viewbox-y: -1; viewbox-width: parent.width / 1px + 2; viewbox-height: parent.height / 1px + 2;
-                fill: transparent; stroke: t.gone ? Theme.muted : t.tint; stroke-width: 2.5px; stroke-line-cap: round;
+                fill: transparent; stroke: t.gone ? Theme.muted : Tint.on-page(t); stroke-width: 2.5px; stroke-line-cap: round;
                 commands: root.ring(tile.press-p, parent.width / 1px, parent.height / 1px, 16); }
             // M27: switching on, the icon's glow grows and settles (200 ms)
             property <float> bloom: t.on && !t.gone ? 1 : 0;
@@ -784,22 +791,22 @@ export component QuickPage inherits Rectangle {
             if tile.bloom > 0.01: Rectangle {
                 property <length> d: (tile.wide ? 44px : 36px) + 14px * tile.bloom;
                 x: (tile.wide ? 12px + 22px : parent.width / 2) - self.d / 2; y: (tile.wide ? parent.height / 2 : 7px + 18px) - self.d / 2;
-                width: self.d; height: self.d; border-radius: self.d / 2; background: t.tint.with-alpha(0.22 * min(1, tile.bloom)); }
+                width: self.d; height: self.d; border-radius: self.d / 2; background: Tint.on-page(t).with-alpha(0.22 * min(1, tile.bloom)); }
             Rectangle { x: tile.wide ? 12px : (parent.width - self.width) / 2; y: tile.wide ? (parent.height - 44px) / 2 : 7px;
                 width: tile.wide ? 44px : 36px; height: self.width; border-radius: self.width / 2;
-                background: t.gone ? Theme.text.with-alpha(0.08) : t.on ? t.tint : Theme.text.with-alpha(0.10);
+                background: t.gone ? Theme.text.with-alpha(0.08) : t.on ? Tint.on-page(t) : Theme.text.with-alpha(0.10);
                 animate background { duration: 120ms; easing: ease-out; }
-                Icon { text: t.icon; font-size: tile.wide ? 24px : 20px; color: t.on ? #ffffff : Theme.text.with-alpha(t.gone ? 0.35 : 0.75); } }
+                Icon { text: t.icon; font-size: tile.wide ? 24px : 20px; color: t.on ? Tint.ink(t) : Theme.text.with-alpha(t.gone ? 0.35 : 0.75); } }
             if tile.wide: Text { x: 66px; y: 17px; width: parent.width - 76px; text: t.name; font-size: 15px; font-weight: 600; color: Theme.text.with-alpha(t.gone ? 0.45 : 1); overflow: elide; }
             if tile.wide: Text { x: 66px; y: 40px; width: parent.width - 76px; text: t.state; font-size: 13px; color: t.on ? Theme.text.with-alpha(0.85) : Theme.muted; overflow: elide; }
             // icon-only cells: the short name and the state under the icon
             if !tile.wide: Text { x: 6px; y: 45px; width: parent.width - 12px; text: t.label != "" ? t.label : t.name; font-size: 12px; font-weight: 600;
                 color: Theme.text.with-alpha(t.gone ? 0.45 : 1); horizontal-alignment: center; overflow: elide; }
-            if !tile.wide: Text { x: 6px; y: 59px; width: parent.width - 12px; text: t.gone ? t.state : t.dim && t.on ? t.short : t.on ? "On" : t.state;
+            if !tile.wide: Text { x: 6px; y: 59px; width: parent.width - 12px; text: t.gone ? t.state : t.dim && t.on && t.short != "" ? t.short : t.on ? "On" : t.state;
                 font-size: 11px; color: t.on ? Theme.text.with-alpha(0.85) : Theme.muted; horizontal-alignment: center; overflow: elide; }
             // the level, inside the card (never past its rounded corners)
-            if t.dim && t.on && !t.gone: LevelBar { x: tile.wide ? 66px : 16px; y: parent.height - (tile.wide ? 14px : 6px); width: parent.width - (tile.wide ? 80px : 32px);
-                value: t.value; tint: t.tint; }
+            if t.dim && t.on && !t.gone && t.short != "": LevelBar { x: tile.wide ? 66px : 16px; y: parent.height - (tile.wide ? 14px : 6px); width: parent.width - (tile.wide ? 80px : 32px);
+                value: t.value; tint: Tint.on-page(t); }
         }
         if root.mood != "": Text { x: 20px; y: 438px + Screen.extra * 0.9; width: parent.width - 40px; height: 18px; text: root.mood; font-size: 13px; color: Theme.muted;
             horizontal-alignment: center; overflow: elide; }
