@@ -4164,7 +4164,8 @@ fn update_web(ui: &AppWindow, s: &mut UiState) {
         s.settings.web.dashboard.clone()
     } else {
         let own = s.shared.dashboard.lock().unwrap().clone();
-        if own.is_empty() { "lovelace".to_string() } else { own }
+        // deleted in Home Assistant: the default one stands in for it (ha.rs)
+        if own.is_empty() || s.shared.dashboard_missing.load(Ordering::SeqCst) { "lovelace".to_string() } else { own }
     };
     let url = format!("{}/{}?external_auth=1", config.ha_url.trim_end_matches('/'), dashboard);
     // Before the page: the helper loads it once the resource filter is ready.

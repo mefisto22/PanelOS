@@ -137,6 +137,9 @@ fn clear_try_now() {
 #[derive(Default)]
 pub struct Shared {
     pub dashboard: std::sync::Mutex<String>,
+    /// Home Assistant has no such `dashboard` (deleted there): the default one stands in for it, and the setting
+    /// stays, so the dashboard is used again once it is back.
+    pub dashboard_missing: std::sync::atomic::AtomicBool,
     pub extra_entities: std::sync::Mutex<Vec<String>>,
     /// The entities the running session subscribed to (the UI thread asks for a new session when a page needs one
     /// that is missing).
@@ -151,6 +154,28 @@ pub struct Shared {
 }
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+/// The config of `dashboard` ("" = the default one), and why it was not to be had if another one stands in for it.
+/// A dashboard deleted in Home Assistant must not keep the panel from its session: the default dashboard is asked
+/// then, and without that one the session runs on an empty config. `ask` sends one `lovelace/config` request for a
+/// url_path and returns its answer; only its errors (the connection) end the session.
+fn dashboard_config(dashboard: &str, mut ask: impl FnMut(Value) -> Result<Value, String>) -> Result<(Value, Option<String>), String> {
+    let why = |answer: &Value| answer["error"]["message"].as_str().unwrap_or("no reason given").to_string();
+    let mut missing = None;
+    if !dashboard.is_empty() {
+        let answer = ask(Value::String(dashboard.to_string()))?;
+        if answer["success"] == true {
+            return Ok((answer["result"].clone(), None));
+        }
+        missing = Some(why(&answer));
+    }
+    let answer = ask(Value::Null)?;
+    if answer["success"] == true {
+        return Ok((answer["result"].clone(), missing));
+    }
+    eprintln!("nspanel-app: no default dashboard: {}", why(&answer));
+    Ok((json!({}), missing))
+}
 
 /// Every entity id mentioned in a dashboard config ("entity" keys, "entities" lists).
 pub fn entities_in(config: &Value) -> Vec<String> {
@@ -272,7 +297,6 @@ fn session(
 ) -> Result<(), String> {
     let dashboard_name = shared.dashboard.lock().unwrap().clone();
     let dashboard = dashboard_name.as_str();
-    let url_path = if dashboard.is_empty() { Value::Null } else { Value::String(dashboard.to_string()) };
     let token = match auth.access_token() {
         Ok(t) => t,
         Err(TokenError::NotPaired) => {
@@ -310,20 +334,25 @@ fn session(
     let user_id = next_id;
     send_json(&mut ws, &json!({"id": user_id, "type": "auth/current_user"}))?;
     next_id += 1;
-    let dash_id = next_id;
-    send_json(&mut ws, &json!({"id": dash_id, "type": "lovelace/config", "url_path": url_path}))?;
-    let config = loop {
-        let msg = read_json(&mut ws)?.ok_or("no dashboard answer")?;
-        if msg["id"] == user_id {
-            take_user(&msg, &shared.device);
-        }
-        if msg["id"] == dash_id {
-            if msg["success"] != true {
-                return Err(format!("dashboard '{dashboard}': {}", msg["error"]["message"]));
+    let (config, missing) = dashboard_config(dashboard, |url_path| {
+        let dash_id = next_id;
+        next_id += 1;
+        send_json(&mut ws, &json!({"id": dash_id, "type": "lovelace/config", "url_path": url_path}))?;
+        loop {
+            let msg = read_json(&mut ws)?.ok_or("no dashboard answer")?;
+            if msg["id"] == user_id {
+                take_user(&msg, &shared.device);
             }
-            break msg["result"].clone();
+            if msg["id"] == dash_id {
+                return Ok(msg);
+            }
         }
-    };
+    })?;
+    let was_missing = shared.dashboard_missing.swap(missing.is_some(), std::sync::atomic::Ordering::SeqCst);
+    if let Some(why) = missing.as_ref().filter(|_| !was_missing) {
+        eprintln!("nspanel-app: dashboard '{dashboard}' not available ({why}), using the default one");
+        crate::connlog::note(&format!("dashboard '{dashboard}' not available ({why}), using the default one"));
+    }
     let mut entities = entities_in(&config);
     for extra in shared.extra_entities.lock().unwrap().iter() {
         if !extra.is_empty() && !entities.contains(extra) {
@@ -529,7 +558,8 @@ fn session(
                     }
                     Some("event") if msg["id"] == lovelace_id => {
                         let changed = msg["event"]["data"]["url_path"].as_str().unwrap_or("");
-                        if changed == dashboard {
+                        // (the default one too while it stands in for a missing one)
+                        if changed == dashboard || (missing.is_some() && changed.is_empty()) {
                             // Start a fresh session: new config, new subscriptions.
                             return Ok(());
                         }
@@ -975,6 +1005,45 @@ mod tests {
         try_now();
         clear_try_now();
         assert!(!wait_or_try_now(Duration::from_millis(10)));
+    }
+
+    /// Runs `dashboard_config` against a Home Assistant with these dashboards; also what was asked.
+    fn ask_dashboards(dashboard: &str, there: &[(Value, Value)]) -> (Result<(Value, Option<String>), String>, Vec<Value>) {
+        let mut asked = Vec::new();
+        let got = dashboard_config(dashboard, |url_path| {
+            asked.push(url_path.clone());
+            Ok(match there.iter().find(|(path, _)| *path == url_path) {
+                Some((_, config)) => json!({"success": true, "result": config}),
+                None => json!({"success": false, "error": {"code": "config_not_found", "message": "Unknown config specified: x"}}),
+            })
+        });
+        (got, asked)
+    }
+
+    #[test]
+    fn a_missing_dashboard_does_not_end_the_session() {
+        let own = (json!("wall-panel"), json!({"title": "Wall"}));
+        let default = (Value::Null, json!({"title": "Home"}));
+        // there: only that one is asked
+        let (got, asked) = ask_dashboards("wall-panel", &[own, default.clone()]);
+        assert_eq!(got, Ok((json!({"title": "Wall"}), None)));
+        assert_eq!(asked, vec![json!("wall-panel")]);
+        // deleted: the default one stands in
+        let (got, asked) = ask_dashboards("wall-panel", &[default.clone()]);
+        assert_eq!(got, Ok((json!({"title": "Home"}), Some("Unknown config specified: x".into()))));
+        assert_eq!(asked, vec![json!("wall-panel"), Value::Null]);
+        // the default one chosen: nothing is missing
+        let (got, asked) = ask_dashboards("", &[default]);
+        assert_eq!(got, Ok((json!({"title": "Home"}), None)));
+        assert_eq!(asked, vec![Value::Null]);
+        // no dashboard at all: an empty config, still a session
+        assert_eq!(ask_dashboards("wall-panel", &[]).0, Ok((json!({}), Some("Unknown config specified: x".into()))));
+        assert_eq!(ask_dashboards("", &[]).0, Ok((json!({}), None)));
+    }
+
+    #[test]
+    fn a_lost_connection_still_ends_the_session() {
+        assert_eq!(dashboard_config("wall-panel", |_| Err("Connection reset".into())), Err("Connection reset".to_string()));
     }
 
     #[test]
